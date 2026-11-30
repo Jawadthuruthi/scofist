@@ -18,7 +18,10 @@ export default function ThemeToggle({ className = "" }) {
 
   if (!mounted) {
     return (
-      <div className={`w-8 h-8 rounded-full ${className}`} aria-hidden="true" />
+      <div
+        className={`w-8 h-8 rounded-full bg-[#0d1810] dark:bg-white ${className}`}
+        aria-hidden="true"
+      />
     );
   }
 
@@ -34,8 +37,8 @@ export default function ThemeToggle({ className = "" }) {
         transition-all duration-200 cursor-pointer
         border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50
         ${isDark
-          ? "bg-white/[0.06] border-white/[0.14] text-[#c8c4ba] hover:text-white hover:bg-white/[0.12]"
-          : "bg-black/[0.05] border-black/[0.09] text-[#4a5a44] hover:text-[#1a2217] hover:bg-black/[0.09]"
+          ? "bg-white border-neutral-200 text-[#0d1810] hover:bg-neutral-100"
+          : "bg-[#0d1810] border-[#23422c]/70 text-white hover:bg-[#15281b]"
         }
         ${className}
       `}

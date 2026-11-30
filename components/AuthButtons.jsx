@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import ApplicationForm from "@/components/ApplicationForm";
-import { LogIn, LayoutDashboard, ArrowRight } from "lucide-react";
+import { LogIn, LayoutDashboard, FileText } from "lucide-react";
 
 /**
  * AuthButtons - Dignified Collegiate Actions
@@ -48,7 +48,10 @@ export default function AuthButtons({ variant = "hero", className = "" }) {
             className="group relative w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] px-7 py-3 rounded-full bg-[#1a2217] dark:bg-[#f7f5ee] hover:bg-black dark:hover:bg-white text-white dark:text-[#07160d] font-semibold text-sm tracking-normal transition-all duration-300 shadow-[0_4px_20px_rgba(26,34,23,0.2)] dark:shadow-[0_4px_20px_rgba(247,245,238,0.12)] hover:shadow-[0_6px_28px_rgba(26,34,23,0.3)] dark:hover:shadow-[0_6px_28px_rgba(247,245,238,0.22)] active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
             aria-label="Open admission application form"
           >
-            <span>Apply for Admission</span>
+            <span className="flex items-center gap-2">
+              <FileText className="w-4 h-4 text-emerald-400 dark:text-[#07160d] group-hover:text-emerald-300 dark:group-hover:text-black transition-colors" strokeWidth={1.5} />
+              <span>Apply for Admission</span>
+            </span>
           </button>
         }
       />
@@ -66,7 +69,6 @@ export default function AuthButtons({ variant = "hero", className = "" }) {
             <LogIn className="w-4 h-4 text-emerald-400 dark:text-[#07160d] group-hover:text-emerald-300 dark:group-hover:text-black transition-colors" strokeWidth={1.5} />
           )}
           <span>{isAuthenticated ? "Open Dashboard" : "Student & Staff Portal"}</span>
-          <ArrowRight className="w-4 h-4 text-emerald-400 dark:text-[#07160d] group-hover:text-emerald-300 dark:group-hover:text-black group-hover:translate-x-0.5 transition-all duration-300" strokeWidth={1.5} />
         </span>
       </Link>
     </nav>

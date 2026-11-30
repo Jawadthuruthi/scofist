@@ -321,7 +321,7 @@ export default function ApplicationForm({ trigger }) {
                     Application for Admission
                   </DialogTitle>
                   <p className="text-xs text-neutral-600 dark:text-[#8c887f] mt-0.5">
-                    Sa-adiya College of Integrated Studies · Kasaragod
+                    Sa-adiya College of Integrated Studies
                   </p>
                 </div>
               </div>
@@ -377,7 +377,7 @@ export default function ApplicationForm({ trigger }) {
 
                       {/* Photo Upload */}
                       <div className="space-y-2">
-                        <label className={labelStyle}>Profile Photograph (Optional)</label>
+                        <label className={labelStyle}>Profile Photograph</label>
                         <div className="max-w-xs">
                           <ImageUploader
                             value={profilePic}
@@ -389,19 +389,19 @@ export default function ApplicationForm({ trigger }) {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                         <FormField
                           control={form.control}
                           name="name"
                           render={({ field }) => (
-                            <FormItem>
+                            <FormItem className="md:col-span-8">
                               <FormLabel className={labelStyle}>
-                                Full Name <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                Full Name <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                 <span className="sr-only">(required)</span>
                               </FormLabel>
                               <FormControl>
                                 <Input
-                                  placeholder="Full Name as per official records"
+                                  placeholder="Full Name as per Aadhar Card"
                                   {...field}
                                   aria-required="true"
                                   className={cn(inputStyle, "uppercase")}
@@ -417,9 +417,9 @@ export default function ApplicationForm({ trigger }) {
                           control={form.control}
                           name="dateOfBirth"
                           render={({ field }) => (
-                            <FormItem className="flex flex-col">
+                            <FormItem className="flex flex-col md:col-span-4">
                               <FormLabel className={labelStyle}>
-                                Date of Birth <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                Date of Birth <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                 <span className="sr-only">(required)</span>
                               </FormLabel>
                               <div className="flex gap-2">
@@ -436,7 +436,7 @@ export default function ApplicationForm({ trigger }) {
                                     onChange={(e) => handleDobInputChange(e, field.onChange)}
                                     maxLength={10}
                                     aria-required="true"
-                                    className={cn(inputStyle, "flex-1")}
+                                    className={cn(inputStyle, "flex-1 min-w-0")}
                                   />
                                 </FormControl>
                                 <Popover>
@@ -476,17 +476,17 @@ export default function ApplicationForm({ trigger }) {
                         />
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                         <FormField
                           control={form.control}
                           name="email"
                           render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className={labelStyle}>Email Address (Optional)</FormLabel>
+                            <FormItem className="md:col-span-6">
+                              <FormLabel className={labelStyle}>Email Address</FormLabel>
                               <FormControl>
                                 <Input
                                   type="email"
-                                  placeholder="student@example.com"
+                                  placeholder="student@gmail.com"
                                   {...field}
                                   className={inputStyle}
                                 />
@@ -500,8 +500,8 @@ export default function ApplicationForm({ trigger }) {
                           control={form.control}
                           name="aadharNumber"
                           render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className={labelStyle}>12-Digit Aadhar (Optional)</FormLabel>
+                            <FormItem className="md:col-span-4">
+                              <FormLabel className={labelStyle}>12-Digit Aadhar</FormLabel>
                               <FormControl>
                                 <Input
                                   placeholder="0000 0000 0000"
@@ -520,7 +520,7 @@ export default function ApplicationForm({ trigger }) {
                           control={form.control}
                           name="bloodGroup"
                           render={({ field }) => (
-                            <FormItem>
+                            <FormItem className="md:col-span-2">
                               <FormLabel className={labelStyle}>Blood Group</FormLabel>
                               <Select onValueChange={field.onChange} defaultValue={field.value}>
                                 <FormControl>
@@ -561,7 +561,7 @@ export default function ApplicationForm({ trigger }) {
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel className={labelStyle}>
-                                Guardian Name <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                Guardian Name <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                 <span className="sr-only">(required)</span>
                               </FormLabel>
                               <FormControl>
@@ -584,7 +584,7 @@ export default function ApplicationForm({ trigger }) {
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel className={labelStyle}>
-                                Relationship <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                Relationship <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                 <span className="sr-only">(required)</span>
                               </FormLabel>
                               <FormControl>
@@ -607,7 +607,7 @@ export default function ApplicationForm({ trigger }) {
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel className={labelStyle}>
-                                Primary Contact Number <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                Primary Contact Number <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                 <span className="sr-only">(required)</span>
                               </FormLabel>
                               <FormControl>
@@ -674,7 +674,7 @@ export default function ApplicationForm({ trigger }) {
                             render={({ field }) => (
                               <FormItem>
                                 <FormLabel className={labelStyle}>
-                                  Place / Locality <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                  Place / Locality <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                   <span className="sr-only">(required)</span>
                                 </FormLabel>
                                 <FormControl>
@@ -697,7 +697,7 @@ export default function ApplicationForm({ trigger }) {
                             render={({ field }) => (
                               <FormItem>
                                 <FormLabel className={labelStyle}>
-                                  District <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                  District <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                   <span className="sr-only">(required)</span>
                                 </FormLabel>
                                 <FormControl>
@@ -720,7 +720,7 @@ export default function ApplicationForm({ trigger }) {
                             render={({ field }) => (
                               <FormItem>
                                 <FormLabel className={labelStyle}>
-                                  State <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                  State <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                   <span className="sr-only">(required)</span>
                                 </FormLabel>
                                 <FormControl>
@@ -778,7 +778,7 @@ export default function ApplicationForm({ trigger }) {
                           render={({ field }) => (
                             <FormItem className="flex flex-col">
                               <FormLabel className={labelStyle}>
-                                Admission Needed For <span className="text-emerald-600 dark:text-emerald-400" aria-hidden="true">*</span>
+                                Admission Needed For <span className="text-red-600 dark:text-red-400" aria-hidden="true">*</span>
                                 <span className="sr-only">(required)</span>
                               </FormLabel>
                               <FormControl>
@@ -918,8 +918,13 @@ export default function ApplicationForm({ trigger }) {
                   )}
 
                   {/* Navigation Buttons */}
-                  <div className="flex items-center justify-between gap-3 pt-5 border-t border-neutral-200 dark:border-[#1b2b20]">
-                    {currentStep > 1 ? (
+                  <div
+                    className={cn(
+                      "flex items-center gap-3 pt-2",
+                      currentStep > 1 ? "justify-between" : "justify-end"
+                    )}
+                  >
+                    {currentStep > 1 && (
                       <button
                         type="button"
                         onClick={() => setCurrentStep((prev) => prev - 1)}
@@ -927,14 +932,6 @@ export default function ApplicationForm({ trigger }) {
                       >
                         <ChevronLeft className="w-3.5 h-3.5" />
                         <span>Previous</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setOpen(false)}
-                        className="text-xs font-semibold text-neutral-600 dark:text-[#8c887f] hover:text-neutral-950 dark:hover:text-[#ded9ce] px-3 py-2 transition-colors cursor-pointer"
-                      >
-                        Cancel
                       </button>
                     )}
 
@@ -945,7 +942,7 @@ export default function ApplicationForm({ trigger }) {
                           onClick={currentStep === 1 ? handleNextStep1 : handleNextStep2}
                           className="inline-flex items-center gap-1.5 px-5 sm:px-6 py-2.5 rounded-full text-xs font-semibold text-white dark:text-[#07160d] bg-[#1a2217] dark:bg-[#f7f5ee] hover:bg-black dark:hover:bg-white shadow-[0_4px_16px_rgba(26,34,23,0.18)] dark:shadow-[0_4px_16px_rgba(247,245,238,0.12)] transition-all active:scale-[0.98] cursor-pointer"
                         >
-                          <span>Next Step</span>
+                          <span>Next</span>
                           <ChevronRight className="w-3.5 h-3.5" />
                         </button>
                       ) : (
