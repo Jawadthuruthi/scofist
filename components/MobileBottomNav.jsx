@@ -1,9 +1,10 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { usePathname, useParams, useSearchParams } from "next/navigation";
 import { Trophy, Flame, Calendar, Camera, User } from "lucide-react";
 import { useState, useEffect } from "react";
+import { hasMobileBottomNav } from "@/components/ClientMain";
 
 export default function MobileBottomNav() {
   // All hooks MUST be called unconditionally before any early returns
@@ -25,14 +26,8 @@ export default function MobileBottomNav() {
     return () => window.removeEventListener("auth-change", loadAuth);
   }, []);
 
-  // Only show on the 4 specific pages
-  const isTargetPage =
-    pathname?.startsWith("/results") ||
-    pathname?.startsWith("/team-points") ||
-    pathname?.startsWith("/schedule") ||
-    pathname?.startsWith("/gallery");
-
-  if (!isTargetPage) return null;
+  // Only show on the 4 specific festival pages
+  if (!hasMobileBottomNav(pathname)) return null;
 
   const safeYear = params?.year ? decodeURIComponent(params.year) : "2026";
   const viewParam = searchParams?.get("view");

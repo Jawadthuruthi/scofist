@@ -28,7 +28,7 @@ export default function PublicHeader({
     <header
       role="banner"
       className={cn(
-        "sticky top-3.5 sm:top-5 z-50 mx-auto w-[92%] sm:w-[86%] max-w-xl md:max-w-2xl rounded-full transition-all duration-300",
+        "sticky top-4 sm:top-6 mt-4 sm:mt-6 z-50 mx-auto w-[92%] sm:w-[86%] max-w-xl md:max-w-2xl rounded-full transition-all duration-300",
         "px-4 sm:px-5 py-2 sm:py-2.5 flex items-center justify-between gap-2",
         "bg-white/90 dark:bg-[#070e0a]/95 border border-black/[0.08] dark:border-white/[0.14] shadow-[0_16px_36px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_36px_-6px_rgba(0,0,0,0.75),inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-xl"
       )}

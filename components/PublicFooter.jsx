@@ -129,7 +129,7 @@ export default function Footer({
         </div>
 
         {/* Bottom colophon */}
-        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#56705e]">
+        <div className="pt-6 flex items-center justify-center text-center text-xs text-[#56705e]">
           <p>{`© ${new Date().getFullYear()} ${name}. All rights reserved.`}</p>
         </div>
       </div>
