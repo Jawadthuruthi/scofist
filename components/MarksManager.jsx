@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
     Select,
     SelectContent,
@@ -10,7 +11,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Trash2, Save, Plus, Printer, Trophy, Edit, Settings, X, User, Check, ChevronsUpDown, Search, FileSpreadsheet, Lock, Unlock, Eye, EyeOff } from "lucide-react";
+import { Trash2, Save, Plus, Printer, Trophy, Edit, Settings, X, User, Check, ChevronsUpDown, Search, FileSpreadsheet, Lock, Unlock, Eye, EyeOff, AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { sortClasses } from "@/lib/utils";
 import Cookies from "js-cookie";
@@ -32,7 +33,9 @@ import {
     DialogContent,
     DialogHeader,
     DialogTitle,
+    DialogDescription,
     DialogFooter,
+    DialogClose,
 } from "@/components/ui/dialog";
 
 // ─── Multi-Select Dropdown ────────────────────────────────────────────────────
@@ -559,7 +562,10 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     const openSubjectDialog = (index = null) => {
         if (index !== null) {
             setEditingSubjectIndex(index);
-            setSubjectForm({ ...subjects[index], subColumns: subjects[index].subColumns || [] });
+            setSubjectForm({
+                ...subjects[index],
+                subColumns: (subjects[index].subColumns || []).map(sc => ({ ...sc })),
+            });
         } else {
             setEditingSubjectIndex(null);
             setSubjectForm({ name: "", maxMark: 100, passMark: 40, subColumns: [] });
@@ -567,19 +573,48 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         setIsSubjectDialogOpen(true);
     };
 
+    const parseNumericInput = (val) => (val === "" ? "" : Number(val));
+
     const saveSubject = () => {
         if (!subjectForm.name.trim()) {
             toast.error("Subject name is required");
             return;
         }
         const hasSubs = (subjectForm.subColumns || []).length > 0;
+        if (hasSubs) {
+            const hasEmptySubMark = subjectForm.subColumns.some(
+                sc => sc.maxMark === "" || sc.maxMark === undefined || sc.passMark === "" || sc.passMark === undefined
+            );
+            if (hasEmptySubMark) {
+                toast.error("Please enter Max and Pass marks for all sub-columns");
+                return;
+            }
+        } else {
+            if (subjectForm.maxMark === "" || subjectForm.maxMark === undefined) {
+                toast.error("Maximum mark is required");
+                return;
+            }
+            if (subjectForm.passMark === "" || subjectForm.passMark === undefined) {
+                toast.error("Pass mark is required");
+                return;
+            }
+        }
         const finalSubject = hasSubs
             ? {
                 ...subjectForm,
+                subColumns: subjectForm.subColumns.map(sc => ({
+                    ...sc,
+                    maxMark: Number(sc.maxMark),
+                    passMark: Number(sc.passMark),
+                })),
                 maxMark: subjectForm.subColumns.reduce((s, sc) => s + (Number(sc.maxMark) || 0), 0),
                 passMark: subjectForm.subColumns.reduce((s, sc) => s + (Number(sc.passMark) || 0), 0),
               }
-            : subjectForm;
+            : {
+                ...subjectForm,
+                maxMark: Number(subjectForm.maxMark),
+                passMark: Number(subjectForm.passMark),
+              };
         setSubjects(prev => {
             const updated = [...prev];
             if (editingSubjectIndex !== null) {
@@ -592,9 +627,9 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         setIsSubjectDialogOpen(false);
     };
 
-    const confirmRemoveSubject = () => {
-        if (subjectToDeleteIndex === null) return;
-        const index = subjectToDeleteIndex;
+    const confirmRemoveSubject = (targetIndex) => {
+        const index = typeof targetIndex === "number" ? targetIndex : subjectToDeleteIndex;
+        if (index === null || index === undefined) return;
         setSubjects(prev => prev.filter((_, i) => i !== index));
         const updated = { ...marksData };
         Object.keys(updated).forEach(id => {
@@ -607,7 +642,9 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             updated[id] = newRow;
         });
         setMarksData(updated);
-        setSubjectToDeleteIndex(null);
+        if (typeof targetIndex !== "number") {
+            setSubjectToDeleteIndex(null);
+        }
     };
 
     const handleMarkChange = (studentId, subjIdx, value, subColIdx = null) => {
@@ -696,7 +733,9 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             const percentage = maxTotal > 0 ? ((total / maxTotal) * 100).toFixed(1) : "0.0";
             let remark = hasFailed ? "Fail" : "Pass";
             if (gradingScale?.length > 0) {
-                const matched = gradingScale.find(g => Number(percentage) >= g.min && Number(percentage) <= g.max);
+                const matched = gradingScale.find(
+                    g => g.min !== "" && g.max !== "" && Number(percentage) >= Number(g.min) && Number(percentage) <= Number(g.max)
+                );
                 if (matched) remark = matched.remark;
             }
             return { studentId: st._id, total, percentage, remark };
@@ -742,7 +781,11 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             classIds,
             classId: classIds[0] || currentSelectedExam?.classId || "",
             subjects: validatedSubjects,
-            gradingScale: currentGradingScale,
+            gradingScale: (currentGradingScale || []).map(g => ({
+                ...g,
+                min: g.min === "" ? 0 : Number(g.min),
+                max: g.max === "" ? 100 : Number(g.max),
+            })),
             students: currentActiveStudents.map(st => ({
                 studentId: st._id,
                 marks: validatedSubjects.reduce((acc, subj, i) => {
@@ -815,15 +858,27 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         const activeExamId = showResult ? resultExam?._id : selectedExam?._id;
         if (!activeExamId) return;
 
+        if (gradingScale.some(g => g.min === "" || g.min === undefined || g.max === "" || g.max === undefined)) {
+            toast.error("Please enter Min and Max percentages for all ranges");
+            return;
+        }
+
+        const normalizedScale = gradingScale.map(g => ({
+            ...g,
+            min: Number(g.min),
+            max: Number(g.max),
+        }));
+
         setSavingMarks(true);
         try {
             const res = await fetch(`/api/marks/${activeExamId}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ gradingScale }),
+                body: JSON.stringify({ gradingScale: normalizedScale }),
             });
             const data = await res.json();
             if (data.success) {
+                setGradingScale(normalizedScale);
                 toast.success("Grading settings saved!");
                 await refreshAllExams();
                 setIsGradingDialogOpen(false);
@@ -1997,49 +2052,107 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
 
             {/* ── Subject Dialog ───────────────────────────────────────────── */}
             <Dialog open={isSubjectDialogOpen} onOpenChange={setIsSubjectDialogOpen}>
-                <DialogContent className="sm:max-w-[480px]">
-                    <DialogHeader>
-                        <DialogTitle>{editingSubjectIndex !== null ? "Edit Subject" : "Add New Subject"}</DialogTitle>
+                <DialogContent className="w-[95vw] sm:max-w-[500px] p-0 gap-0 overflow-hidden rounded-2xl max-h-[90dvh] flex flex-col [&>button.absolute]:hidden border shadow-2xl">
+                    <DialogHeader className="flex flex-row items-center gap-3 mx-0 px-5 py-4 border-b space-y-0 bg-blue-500/10 dark:bg-blue-500/20 backdrop-blur-md sticky top-0 z-20 shrink-0">
+                        <div className="p-2 rounded-lg bg-blue-500/20 dark:bg-blue-500/30 shrink-0 text-blue-600 dark:text-blue-400">
+                            {editingSubjectIndex !== null ? <Edit className="h-5 w-5" /> : <Plus className="h-5 w-5" />}
+                        </div>
+                        <div className="flex-1 text-left space-y-0.5 min-w-0">
+                            <DialogTitle className="text-lg sm:text-xl font-bold m-0 text-foreground">
+                                {editingSubjectIndex !== null ? "Edit Subject" : "Add New Subject"}
+                            </DialogTitle>
+                            <DialogDescription className="text-xs text-muted-foreground m-0">
+                                {editingSubjectIndex !== null
+                                    ? "Update subject name, sub-columns, and mark limits"
+                                    : "Configure subject name, sub-columns, and mark limits"}
+                            </DialogDescription>
+                        </div>
+                        <DialogClose asChild>
+                            <button
+                                type="button"
+                                onClick={() => setIsSubjectDialogOpen(false)}
+                                className="p-1.5 -mr-1.5 ml-1 rounded-lg border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer shrink-0"
+                                aria-label="Close"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                        </DialogClose>
                     </DialogHeader>
-                    <div className="grid gap-4 py-4">
-                        <div className="grid gap-2">
-                            <label className="text-sm font-medium">Subject Name</label>
+
+                    <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="subjectNameInput" className="text-xs font-semibold">
+                                Subject Name <span className="text-destructive">*</span>
+                            </Label>
                             <Input
+                                id="subjectNameInput"
                                 placeholder="e.g. Mathematics"
                                 value={subjectForm.name}
                                 onChange={e => setSubjectForm({ ...subjectForm, name: e.target.value.toUpperCase() })}
+                                onKeyDown={e => {
+                                    if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        saveSubject();
+                                    }
+                                }}
+                                className="h-10 text-sm"
+                                autoFocus
                             />
                         </div>
-                        <div className="grid gap-2">
-                            <div className="flex items-center justify-between">
-                                <label className="text-sm font-medium">Sub Columns <span className="text-xs text-muted-foreground font-normal">(e.g. CE, TE)</span></label>
+
+                        <div className="space-y-2.5 rounded-xl border bg-muted/20 p-3.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <Label className="text-xs font-semibold">
+                                    Sub Columns{" "}
+                                    <span className="text-[11px] text-muted-foreground font-normal">(e.g. CE, TE)</span>
+                                </Label>
                                 <Button
-                                    type="button" variant="outline" size="sm" className="h-7 text-xs"
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 text-xs px-2.5 bg-background"
                                     onClick={() => setSubjectForm(prev => ({ ...prev, subColumns: [...(prev.subColumns || []), { name: "", maxMark: 50, passMark: 20 }] }))}
                                 >
-                                    <Plus className="w-3 h-3 mr-1" /> Add
+                                    <Plus className="w-3.5 h-3.5 mr-1" /> Add
                                 </Button>
                             </div>
                             {(subjectForm.subColumns || []).length === 0 ? (
                                 <p className="text-xs text-muted-foreground">No sub-columns — single mark input per subject.</p>
                             ) : (
-                                <div className="space-y-2">
-                                    <div className="grid grid-cols-[1fr_52px_52px_32px] gap-1 text-[10px] text-muted-foreground font-medium px-1">
+                                <div className="space-y-2 pt-0.5">
+                                    <div className="grid grid-cols-[1fr_64px_64px_32px] gap-1.5 text-[11px] text-muted-foreground font-medium px-1">
                                         <span>Name</span><span className="text-center">Max</span><span className="text-center">Pass</span><span />
                                     </div>
-                                    <div className="space-y-1.5 max-h-[180px] overflow-y-auto">
+                                    <div className="space-y-1.5 max-h-[180px] overflow-y-auto pr-0.5">
                                         {(subjectForm.subColumns || []).map((sc, j) => (
-                                            <div key={j} className="grid grid-cols-[1fr_52px_52px_32px] gap-1 items-center">
-                                                <Input placeholder="CE" className="h-8 text-xs" value={sc.name}
+                                            <div key={j} className="grid grid-cols-[1fr_64px_64px_32px] gap-1.5 items-center">
+                                                <Input
+                                                    placeholder="CE"
+                                                    className="h-8 text-xs bg-background"
+                                                    value={sc.name}
                                                     onChange={e => { const u = [...(subjectForm.subColumns || [])]; u[j] = { ...u[j], name: e.target.value.toUpperCase() }; setSubjectForm(p => ({ ...p, subColumns: u })); }}
                                                 />
-                                                <Input type="number" placeholder="Max" className="h-8 text-xs text-center" value={sc.maxMark}
-                                                    onChange={e => { const u = [...(subjectForm.subColumns || [])]; u[j] = { ...u[j], maxMark: Number(e.target.value) }; setSubjectForm(p => ({ ...p, subColumns: u })); }}
+                                                <Input
+                                                    type="number"
+                                                    min={0}
+                                                    placeholder="Max"
+                                                    className="h-8 text-xs text-center bg-background"
+                                                    value={sc.maxMark ?? ""}
+                                                    onChange={e => { const u = [...(subjectForm.subColumns || [])]; u[j] = { ...u[j], maxMark: parseNumericInput(e.target.value) }; setSubjectForm(p => ({ ...p, subColumns: u })); }}
                                                 />
-                                                <Input type="number" placeholder="Pass" className="h-8 text-xs text-center" value={sc.passMark}
-                                                    onChange={e => { const u = [...(subjectForm.subColumns || [])]; u[j] = { ...u[j], passMark: Number(e.target.value) }; setSubjectForm(p => ({ ...p, subColumns: u })); }}
+                                                <Input
+                                                    type="number"
+                                                    min={0}
+                                                    placeholder="Pass"
+                                                    className="h-8 text-xs text-center bg-background"
+                                                    value={sc.passMark ?? ""}
+                                                    onChange={e => { const u = [...(subjectForm.subColumns || [])]; u[j] = { ...u[j], passMark: parseNumericInput(e.target.value) }; setSubjectForm(p => ({ ...p, subColumns: u })); }}
                                                 />
-                                                <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-red-400 hover:text-red-600"
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
                                                     onClick={() => { const u = (subjectForm.subColumns || []).filter((_, k) => k !== j); setSubjectForm(p => ({ ...p, subColumns: u })); }}
                                                 >
                                                     <Trash2 className="w-3.5 h-3.5" />
@@ -2047,48 +2160,101 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                             </div>
                                         ))}
                                     </div>
-                                    <div className="text-xs text-muted-foreground border-t pt-1.5 flex gap-4">
-                                        <span>Auto Max: <strong>{(subjectForm.subColumns || []).reduce((s, sc) => s + (Number(sc.maxMark) || 0), 0)}</strong></span>
-                                        <span>Auto Pass: <strong>{(subjectForm.subColumns || []).reduce((s, sc) => s + (Number(sc.passMark) || 0), 0)}</strong></span>
+                                    <div className="text-xs text-muted-foreground border-t pt-2 flex items-center gap-4">
+                                        <span>Auto Max: <strong className="text-foreground">{(subjectForm.subColumns || []).reduce((s, sc) => s + (Number(sc.maxMark) || 0), 0)}</strong></span>
+                                        <span>Auto Pass: <strong className="text-foreground">{(subjectForm.subColumns || []).reduce((s, sc) => s + (Number(sc.passMark) || 0), 0)}</strong></span>
                                     </div>
                                 </div>
                             )}
                         </div>
+
                         {(subjectForm.subColumns || []).length === 0 && (
                             <div className="grid grid-cols-2 gap-4">
-                                <div className="grid gap-2">
-                                    <label className="text-sm font-medium">Maximum Mark</label>
-                                    <Input type="number" value={subjectForm.maxMark} onChange={e => setSubjectForm({ ...subjectForm, maxMark: Number(e.target.value) })} />
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="subjectMaxMarkInput" className="text-xs font-semibold">Maximum Mark</Label>
+                                    <Input
+                                        id="subjectMaxMarkInput"
+                                        type="number"
+                                        min={0}
+                                        placeholder="100"
+                                        className="h-10 text-sm"
+                                        value={subjectForm.maxMark ?? ""}
+                                        onChange={e => setSubjectForm({ ...subjectForm, maxMark: parseNumericInput(e.target.value) })}
+                                        onKeyDown={e => {
+                                            if (e.key === "Enter") {
+                                                e.preventDefault();
+                                                saveSubject();
+                                            }
+                                        }}
+                                    />
                                 </div>
-                                <div className="grid gap-2">
-                                    <label className="text-sm font-medium">Pass Mark</label>
-                                    <Input type="number" value={subjectForm.passMark} onChange={e => setSubjectForm({ ...subjectForm, passMark: Number(e.target.value) })} />
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="subjectPassMarkInput" className="text-xs font-semibold">Pass Mark</Label>
+                                    <Input
+                                        id="subjectPassMarkInput"
+                                        type="number"
+                                        min={0}
+                                        placeholder="40"
+                                        className="h-10 text-sm"
+                                        value={subjectForm.passMark ?? ""}
+                                        onChange={e => setSubjectForm({ ...subjectForm, passMark: parseNumericInput(e.target.value) })}
+                                        onKeyDown={e => {
+                                            if (e.key === "Enter") {
+                                                e.preventDefault();
+                                                saveSubject();
+                                            }
+                                        }}
+                                    />
                                 </div>
                             </div>
                         )}
                     </div>
-                    <DialogFooter className="flex justify-between items-center sm:justify-between">
+
+                    <DialogFooter className="px-5 py-3.5 border-t bg-muted/30 dark:bg-muted/10 flex flex-row justify-between items-center sm:justify-between gap-2 sm:space-x-0 shrink-0">
                         {editingSubjectIndex !== null && subjects.length > 1 ? (
                             <AlertDialog>
                                 <AlertDialogTrigger asChild>
-                                    <Button variant="ghost" className="text-red-500 hover:text-red-700 hover:bg-red-50">
-                                        <Trash2 className="w-4 h-4 mr-2" />
+                                    <Button type="button" variant="ghost" className="h-9 px-3 text-xs text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30">
+                                        <Trash2 className="w-3.5 h-3.5 mr-1.5" />
                                         Delete
                                     </Button>
                                 </AlertDialogTrigger>
-                                <AlertDialogContent>
-                                    <AlertDialogHeader>
-                                        <AlertDialogTitle>Delete Subject?</AlertDialogTitle>
-                                        <AlertDialogDescription>
-                                            Are you sure you want to delete <strong>{subjectForm.name}</strong>?
-                                            All marks for this subject will be permanently removed.
-                                        </AlertDialogDescription>
+                                <AlertDialogContent className="sm:max-w-md flex flex-col p-0 gap-0 overflow-hidden rounded-2xl [&>button.absolute]:hidden border shadow-2xl">
+                                    <AlertDialogHeader className="flex flex-row items-center gap-3 mx-0 px-5 py-4 border-b space-y-0 bg-destructive/5 dark:bg-destructive/10 sticky top-0 z-20 backdrop-blur-md shrink-0 text-left">
+                                        <div className="p-2 rounded-lg bg-destructive/10 shrink-0 text-destructive">
+                                            <AlertTriangle className="h-5 w-5" />
+                                        </div>
+                                        <div className="flex-1 text-left space-y-0.5 min-w-0">
+                                            <AlertDialogTitle className="text-lg font-bold m-0 text-destructive">
+                                                Delete Subject?
+                                            </AlertDialogTitle>
+                                            <AlertDialogDescription className="m-0 text-xs text-muted-foreground pt-0.5">
+                                                This action cannot be undone
+                                            </AlertDialogDescription>
+                                        </div>
+                                        <AlertDialogCancel asChild>
+                                            <button
+                                                type="button"
+                                                className="p-1.5 -mr-1.5 ml-1 rounded-lg border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer shrink-0"
+                                                aria-label="Close"
+                                            >
+                                                <X className="h-5 w-5" />
+                                            </button>
+                                        </AlertDialogCancel>
                                     </AlertDialogHeader>
-                                    <AlertDialogFooter>
-                                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                    <div className="p-5 text-sm text-muted-foreground leading-relaxed">
+                                        Are you sure you want to delete <strong className="text-foreground">{subjectForm.name || "this subject"}</strong>?
+                                        All marks for this subject will be permanently removed.
+                                    </div>
+                                    <AlertDialogFooter className="px-5 py-3.5 border-t bg-muted/20 flex flex-row items-center justify-end gap-2 w-full">
+                                        <AlertDialogCancel className="h-9 px-4 text-xs mt-0">Cancel</AlertDialogCancel>
                                         <AlertDialogAction
-                                            onClick={() => { setIsSubjectDialogOpen(false); confirmRemoveSubject(); }}
-                                            className="bg-red-500 hover:bg-red-600"
+                                            onClick={() => {
+                                                const idxToRemove = editingSubjectIndex;
+                                                setIsSubjectDialogOpen(false);
+                                                confirmRemoveSubject(idxToRemove);
+                                            }}
+                                            className="h-9 px-4 text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90"
                                         >
                                             Confirm Delete
                                         </AlertDialogAction>
@@ -2096,9 +2262,23 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                 </AlertDialogContent>
                             </AlertDialog>
                         ) : <div />}
-                        <div className="flex gap-2">
-                            <Button variant="outline" onClick={() => setIsSubjectDialogOpen(false)}>Cancel</Button>
-                            <Button onClick={saveSubject}>Save Subject</Button>
+                        <div className="flex items-center gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setIsSubjectDialogOpen(false)}
+                                className="h-9 px-4 text-xs"
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={saveSubject}
+                                className="h-9 px-4 text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white"
+                            >
+                                <Check className="w-3.5 h-3.5 mr-1.5" />
+                                Save Subject
+                            </Button>
                         </div>
                     </DialogFooter>
                 </DialogContent>
@@ -2106,48 +2286,145 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
 
             {/* ── Grading Scale Dialog ─────────────────────────────────────── */}
             <Dialog open={isGradingDialogOpen} onOpenChange={setIsGradingDialogOpen}>
-                <DialogContent className="sm:max-w-[450px]">
-                    <DialogHeader>
-                        <DialogTitle>Remarks Settings</DialogTitle>
-                    </DialogHeader>
-                    <div className="space-y-4 py-4">
-                        <div className="space-y-2 max-h-[300px] overflow-y-auto pr-2">
-                            {gradingScale.map((item, idx) => (
-                                <div key={idx} className="flex gap-2 items-center">
-                                    <Input
-                                        type="number" className="w-16 h-8 text-xs" placeholder="Min" value={item.min}
-                                        onChange={e => { const updated = [...gradingScale]; updated[idx].min = Number(e.target.value); setGradingScale(updated); }}
-                                    />
-                                    <span className="text-muted-foreground">-</span>
-                                    <Input
-                                        type="number" className="w-16 h-8 text-xs" placeholder="Max" value={item.max}
-                                        onChange={e => { const updated = [...gradingScale]; updated[idx].max = Number(e.target.value); setGradingScale(updated); }}
-                                    />
-                                    <Input
-                                        className="flex-1 h-8 text-xs" placeholder="Remark (e.g. Good)" value={item.remark}
-                                        onChange={e => { const updated = [...gradingScale]; updated[idx].remark = e.target.value; setGradingScale(updated); }}
-                                    />
-                                    <Button variant="ghost" size="icon" className="h-8 w-8 text-red-400"
-                                        onClick={() => setGradingScale(prev => prev.filter((_, i) => i !== idx))}
-                                    >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                    </Button>
-                                </div>
-                            ))}
+                <DialogContent className="w-[95vw] sm:max-w-[500px] p-0 gap-0 overflow-hidden rounded-2xl max-h-[90dvh] flex flex-col [&>button.absolute]:hidden border shadow-2xl">
+                    <DialogHeader className="flex flex-row items-center gap-3 mx-0 px-5 py-4 border-b space-y-0 bg-muted/50 dark:bg-muted/20 sticky top-0 z-20 backdrop-blur-md shrink-0">
+                        <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+                            <Settings className="h-5 w-5" />
                         </div>
+                        <div className="flex-1 text-left space-y-0.5 min-w-0">
+                            <DialogTitle className="text-lg sm:text-xl font-bold m-0 text-foreground">
+                                Remarks Settings
+                            </DialogTitle>
+                            <DialogDescription className="text-xs text-muted-foreground m-0">
+                                Define percentage ranges and custom remarks for results
+                            </DialogDescription>
+                        </div>
+                        <DialogClose asChild>
+                            <button
+                                type="button"
+                                onClick={() => setIsGradingDialogOpen(false)}
+                                className="p-1.5 -mr-1.5 ml-1 rounded-lg border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer shrink-0"
+                                aria-label="Close"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                        </DialogClose>
+                    </DialogHeader>
+
+                    <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+                        {gradingScale.length === 0 ? (
+                            <div className="rounded-xl border border-dashed bg-muted/20 p-5 text-center text-xs text-muted-foreground">
+                                No remark ranges configured yet. Click &ldquo;Add Range&rdquo; below to add one.
+                            </div>
+                        ) : (
+                            <div className="space-y-2">
+                                <div className="grid grid-cols-[68px_12px_68px_1fr_32px] gap-1.5 text-[11px] font-medium text-muted-foreground px-1">
+                                    <span className="text-center">Min %</span>
+                                    <span />
+                                    <span className="text-center">Max %</span>
+                                    <span>Remark</span>
+                                    <span />
+                                </div>
+                                <div className="space-y-2 max-h-[280px] overflow-y-auto pr-0.5">
+                                    {gradingScale.map((item, idx) => (
+                                        <div key={idx} className="grid grid-cols-[68px_12px_68px_1fr_32px] gap-1.5 items-center">
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                max={100}
+                                                className="h-9 text-xs text-center"
+                                                placeholder="Min"
+                                                value={item.min ?? ""}
+                                                onChange={e => {
+                                                    const updated = [...gradingScale];
+                                                    updated[idx] = { ...updated[idx], min: parseNumericInput(e.target.value) };
+                                                    setGradingScale(updated);
+                                                }}
+                                            />
+                                            <span className="text-muted-foreground text-center text-xs">-</span>
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                max={100}
+                                                className="h-9 text-xs text-center"
+                                                placeholder="Max"
+                                                value={item.max ?? ""}
+                                                onChange={e => {
+                                                    const updated = [...gradingScale];
+                                                    updated[idx] = { ...updated[idx], max: parseNumericInput(e.target.value) };
+                                                    setGradingScale(updated);
+                                                }}
+                                            />
+                                            <Input
+                                                className="h-9 text-xs"
+                                                placeholder="Remark (e.g. Good)"
+                                                value={item.remark}
+                                                onChange={e => {
+                                                    const updated = [...gradingScale];
+                                                    updated[idx] = { ...updated[idx], remark: e.target.value };
+                                                    setGradingScale(updated);
+                                                }}
+                                            />
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-9 w-9 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                                onClick={() => setGradingScale(prev => prev.filter((_, i) => i !== idx))}
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </Button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
                         <Button
-                            variant="outline" size="sm" className="w-full h-8 border-dashed"
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="w-full h-9 text-xs border-dashed"
                             onClick={() => setGradingScale(prev => [...prev, { min: 0, max: 100, remark: "" }])}
                         >
-                            <Plus className="w-3 h-3 mr-2" />
+                            <Plus className="w-3.5 h-3.5 mr-1.5" />
                             Add Range
                         </Button>
                     </div>
-                    <DialogFooter>
-                        {activeRole !== "Teacher" && (selectedExam || resultExam) && (
-                            <Button className="w-full" onClick={saveSettings} disabled={savingMarks}>
-                                <Save className="w-3.5 h-3.5 mr-2" />
-                                {savingMarks ? "Saving..." : "Save Settings"}
+
+                    <DialogFooter className="px-5 py-3.5 border-t bg-muted/30 dark:bg-muted/10 flex flex-row items-center justify-end gap-2 sm:space-x-0 shrink-0">
+                        {activeRole !== "Teacher" && (selectedExam || resultExam) ? (
+                            <>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setIsGradingDialogOpen(false)}
+                                    disabled={savingMarks}
+                                    className="h-9 px-4 text-xs"
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="button"
+                                    onClick={saveSettings}
+                                    disabled={savingMarks}
+                                    className="h-9 px-4 text-xs font-medium"
+                                >
+                                    {savingMarks ? (
+                                        <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                                    ) : (
+                                        <Save className="w-3.5 h-3.5 mr-1.5" />
+                                    )}
+                                    {savingMarks ? "Saving..." : "Save Settings"}
+                                </Button>
+                            </>
+                        ) : (
+                            <Button
+                                type="button"
+                                onClick={() => setIsGradingDialogOpen(false)}
+                                className="h-9 px-4 text-xs font-medium"
+                            >
+                                Done
                             </Button>
                         )}
                     </DialogFooter>
@@ -2169,7 +2446,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel onClick={() => setSubjectToDeleteIndex(null)}>Cancel</AlertDialogCancel>
-                        <AlertDialogAction onClick={confirmRemoveSubject} className="bg-red-500 hover:bg-red-600">
+                        <AlertDialogAction onClick={() => confirmRemoveSubject()} className="bg-red-500 hover:bg-red-600">
                             Delete Column
                         </AlertDialogAction>
                     </AlertDialogFooter>

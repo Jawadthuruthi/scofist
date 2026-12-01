@@ -53,19 +53,37 @@ export async function GET(req) {
     const isNonWorkingByHistory = (settings?.general?.nonWorkingDays || []).some(
       (dt) => new Date(dt).toISOString().split("T")[0] === todayISTDateStr
     );
+    const currentOccasion = settings?.general?.occasion || "";
+    const hasLogEntry = (settings?.general?.nonWorkingDaysLog || []).some(
+      (entry) =>
+        entry?.date &&
+        new Date(entry.date).toISOString().split("T")[0] === todayISTDateStr &&
+        (!currentOccasion || Boolean(entry.occasion))
+    );
 
     if (isNonWorkingByToggle || isNonWorkingByHistory) {
-      // If the college is closed by toggle but not yet in history, add it to the history
-      if (isNonWorkingByToggle && !isNonWorkingByHistory) {
+      // If the college is closed by toggle, ensure today is logged in both nonWorkingDays and nonWorkingDaysLog
+      if (isNonWorkingByToggle && (!isNonWorkingByHistory || !hasLogEntry)) {
         const todayIST = new Date(nowForCheck.getTime() + 5.5 * 60 * 60 * 1000);
         const y = todayIST.getUTCFullYear();
         const m = String(todayIST.getUTCMonth() + 1).padStart(2, "0");
         const d = String(todayIST.getUTCDate()).padStart(2, "0");
         const todayMidnight = new Date(`${y}-${m}-${d}T00:00:00.000Z`);
-        
-        await Settings.updateOne({}, {
-          $addToSet: { 'general.nonWorkingDays': todayMidnight }
-        });
+
+        const updatedLog = (settings?.general?.nonWorkingDaysLog || []).filter(
+          (entry) =>
+            !entry?.date ||
+            new Date(entry.date).toISOString().split("T")[0] !== todayISTDateStr
+        );
+        updatedLog.push({ date: todayMidnight, occasion: currentOccasion });
+
+        await Settings.updateOne(
+          {},
+          {
+            $addToSet: { "general.nonWorkingDays": todayMidnight },
+            $set: { "general.nonWorkingDaysLog": updatedLog },
+          }
+        );
       }
 
       // Save an empty snapshot so this date is permanently marked as a non-working day.

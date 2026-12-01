@@ -4,6 +4,96 @@ import connectToDB from "@/lib/db";
 import Settings from "@/models/Settings";
 import { NextResponse } from "next/server";
 import { revalidatePath, revalidateTag } from "next/cache";
+import { combineSectionOccasions } from "@/lib/workingDays";
+
+const toUTCDateStr = (dt) => {
+  if (!dt) return "";
+  const d = new Date(dt);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().split("T")[0];
+};
+
+const getISTDateStrNow = (now = new Date()) => {
+  const ist = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(ist.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
+
+/**
+ * Returns the latest continuous block of non-working dates (bridging Fridays).
+ */
+const getLatestNonWorkingBlockStrs = (datesArray) => {
+  if (!datesArray || datesArray.length === 0) return new Set();
+  const sorted = [...datesArray].map((dt) => new Date(dt)).sort((a, b) => a - b);
+  let curr = sorted[sorted.length - 1];
+  const block = new Set();
+  const dateStrs = new Set(sorted.map((d) => toUTCDateStr(d)));
+
+  for (let i = 0; i < 365; i++) {
+    const currStr = toUTCDateStr(curr);
+    const isFriday = curr.getUTCDay() === 5;
+    if (dateStrs.has(currStr)) {
+      block.add(currStr);
+      curr = new Date(curr.getTime() - 24 * 60 * 60 * 1000);
+    } else if (isFriday) {
+      curr = new Date(curr.getTime() - 24 * 60 * 60 * 1000);
+    } else {
+      break;
+    }
+  }
+  return block;
+};
+
+/**
+ * Computes updated section nonWorkingDays and nonWorkingDaysLog arrays.
+ */
+const buildSectionNonWorkingUpdate = ({
+  isWorkingDay,
+  submittedOccasion,
+  existingSection,
+  existingDays = [],
+  existingLog = [],
+  todayDS,
+  now,
+}) => {
+  let days = [...existingDays];
+  let log = [...existingLog];
+  const prevOccasion = existingSection?.occasion || "";
+
+  if (isWorkingDay === false) {
+    const todayMidnight = new Date(`${todayDS}T00:00:00.000Z`);
+    if (!days.some((dt) => toUTCDateStr(dt) === todayDS)) {
+      days.push(todayMidnight);
+    }
+    const occasionToLog =
+      submittedOccasion !== undefined ? submittedOccasion : prevOccasion;
+    log = log.filter((l) => toUTCDateStr(l.date) !== todayDS);
+    log.push({ date: todayMidnight, occasion: occasionToLog });
+  } else {
+    if (existingSection?.isWorkingDay === false && days.length > 0) {
+      const latestDate = new Date(Math.max(...days.map((d) => new Date(d).getTime())));
+      let curr = new Date(latestDate);
+      while (curr <= now) {
+        const ds = getISTDateStrNow(curr);
+        if (ds !== todayDS) {
+          const cMidnight = new Date(`${ds}T00:00:00.000Z`);
+          if (!days.some((dt) => toUTCDateStr(dt) === ds)) {
+            days.push(cMidnight);
+          }
+          if (!log.some((l) => toUTCDateStr(l.date) === ds)) {
+            log.push({ date: cMidnight, occasion: prevOccasion });
+          }
+        }
+        curr = new Date(curr.getTime() + 24 * 60 * 60 * 1000);
+      }
+    }
+    days = days.filter((dt) => toUTCDateStr(dt) !== todayDS);
+    log = log.filter((l) => toUTCDateStr(l.date) !== todayDS);
+  }
+
+  return { days, log };
+};
 
 export async function GET(req, res) {
   try {
@@ -558,18 +648,20 @@ export async function PUT(req) {
       }
 
       // Auto-track non-working days: record today's date in IST when admin marks it as non-working
-      if (data.isWorkingDay === false) {
+      const effectiveIsNonWorking =
+        data.isWorkingDay === false ||
+        (data.isWorkingDay === undefined &&
+          data.occasion !== undefined &&
+          existingSettings?.general?.isWorkingDay === false);
+
+      if (effectiveIsNonWorking) {
         const now = new Date();
-        const todayIST = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
-        const y = todayIST.getUTCFullYear();
-        const m = String(todayIST.getUTCMonth() + 1).padStart(2, "0");
-        const d = String(todayIST.getUTCDate()).padStart(2, "0");
-        const todayDateStr = `${y}-${m}-${d}`;
+        const todayDateStr = getISTDateStrNow(now);
         const todayMidnight = new Date(`${todayDateStr}T00:00:00.000Z`);
 
         // Push date only if not already recorded (avoid duplicates)
         const alreadyRecorded = (existingSettings?.general?.nonWorkingDays || []).some(
-          (dt) => new Date(dt).toISOString().split("T")[0] === todayDateStr
+          (dt) => toUTCDateStr(dt) === todayDateStr
         );
         if (!alreadyRecorded) {
           updateData["general.nonWorkingDays"] = [
@@ -578,65 +670,60 @@ export async function PUT(req) {
           ];
         }
 
-        // Build the occasion name from what was submitted
-        const occasionName = data.occasion ?? existingSettings?.general?.occasion ?? "Holiday";
+        // Derive occasion, falling back to section occasions if both sections were toggled off separately
+        const rawOccasion =
+          data.occasion !== undefined
+            ? data.occasion
+            : existingSettings?.general?.occasion;
+        const fallbackSectionOccasion =
+          data.seniorDaawa_isWorkingDay === false &&
+          data.juniorDaawa_isWorkingDay === false
+            ? combineSectionOccasions(
+                data.seniorDaawa_occasion,
+                data.juniorDaawa_occasion
+              )
+            : "";
+        const occasionName =
+          (typeof rawOccasion === "string" && rawOccasion.trim()) ||
+          fallbackSectionOccasion ||
+          (rawOccasion ?? "");
 
-        // Build a set of already-logged dates for quick lookup
-        const alreadyLoggedDates = new Set(
-          (existingSettings?.general?.nonWorkingDaysLog || []).map(
-            (entry) => new Date(entry.date).toISOString().split("T")[0]
-          )
-        );
+        if (occasionName && !updateData["general.occasion"]) {
+          updateData["general.occasion"] = occasionName;
+        }
 
-        // Start with existing log entries
-        const newLog = [...(existingSettings?.general?.nonWorkingDaysLog || [])];
-
-        // Remove and re-add today's entry (always upsert with latest occasion name)
-        const newLogWithoutToday = newLog.filter(
-          (entry) => new Date(entry.date).toISOString().split("T")[0] !== todayDateStr
-        );
+        // Start with existing log entries, removing today's entry to upsert latest occasion
+        const existingLog = existingSettings?.general?.nonWorkingDaysLog || [];
+        const newLogWithoutToday = existingLog
+          .filter((entry) => toUTCDateStr(entry.date) !== todayDateStr)
+          .map((entry) => ({ ...entry }));
         newLogWithoutToday.push({ date: todayMidnight, occasion: occasionName });
 
-        // Helper to get the latest continuous block of dates (ignoring Fridays as gaps)
-        const getLatestBlockStrs = (datesArray) => {
-          if (!datesArray || datesArray.length === 0) return [];
-          const sorted = [...datesArray].map(dt => new Date(dt)).sort((a, b) => a - b);
-          const maxDate = sorted[sorted.length - 1];
-          const block = new Set();
-          let curr = maxDate;
-          const dateStrs = new Set(sorted.map(d => d.toISOString().split("T")[0]));
-
-          for (let i = 0; i < 365; i++) { // safety limit
-            const currStr = curr.toISOString().split("T")[0];
-            const isFriday = curr.getUTCDay() === 5;
-            if (dateStrs.has(currStr)) {
-              block.add(currStr);
-              curr = new Date(curr.getTime() - 24 * 60 * 60 * 1000);
-            } else if (isFriday) {
-              curr = new Date(curr.getTime() - 24 * 60 * 60 * 1000);
-            } else {
-              break; // real gap breaks the block
-            }
-          }
-          return block;
-        };
-
-        // Also backfill unlogged dates, but ONLY within the latest continuous block
-        // This ensures dates like June 25-28 get the current occasion, but old legacy dates from May are ignored
+        // Backfill unlogged (or empty-occasion) dates within the latest continuous block
         const allNonWorkingDates = alreadyRecorded
           ? (existingSettings?.general?.nonWorkingDays || [])
           : [...(existingSettings?.general?.nonWorkingDays || []), todayMidnight];
 
-        const latestBlockStrs = getLatestBlockStrs(allNonWorkingDates);
+        const latestBlockStrs = getLatestNonWorkingBlockStrs(allNonWorkingDates);
+        const logByDate = new Map(
+          newLogWithoutToday.map((entry) => [toUTCDateStr(entry.date), entry])
+        );
 
         allNonWorkingDates.forEach((dt) => {
-          const dateStr = new Date(dt).toISOString().split("T")[0];
-          if (latestBlockStrs.has(dateStr) && dateStr !== todayDateStr && !alreadyLoggedDates.has(dateStr)) {
-            // This date belongs to the current block and has no log entry yet — backfill it
-            newLogWithoutToday.push({
-              date: new Date(`${dateStr}T00:00:00.000Z`),
-              occasion: occasionName,
-            });
+          const dateStr = toUTCDateStr(dt);
+          if (latestBlockStrs.has(dateStr) && dateStr !== todayDateStr) {
+            const existingEntry = logByDate.get(dateStr);
+            if (!existingEntry) {
+              newLogWithoutToday.push({
+                date: new Date(`${dateStr}T00:00:00.000Z`),
+                occasion: occasionName,
+              });
+            } else if (
+              occasionName.trim() &&
+              (!existingEntry.occasion || !String(existingEntry.occasion).trim())
+            ) {
+              existingEntry.occasion = occasionName;
+            }
           }
         });
 
@@ -645,183 +732,108 @@ export async function PUT(req) {
       } else if (data.isWorkingDay === true) {
         // Remove today from nonWorkingDays and nonWorkingDaysLog (IST date)
         const now = new Date();
-        const todayIST = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
-        const todayDS = `${todayIST.getUTCFullYear()}-${String(todayIST.getUTCMonth() + 1).padStart(2, "0")}-${String(todayIST.getUTCDate()).padStart(2, "0")}`;
+        const todayDS = getISTDateStrNow(now);
 
         let newNonWorkingDays = [...(existingSettings?.general?.nonWorkingDays || [])];
-        let newNonWorkingDaysLog = [...(existingSettings?.general?.nonWorkingDaysLog || [])];
+        let newNonWorkingDaysLog = (existingSettings?.general?.nonWorkingDaysLog || []).map(
+          (entry) => ({ ...entry })
+        );
 
         // The occasion that was active during the non-working period
-        const prevOccasion = existingSettings?.general?.occasion || "Holiday";
+        const prevOccasion = existingSettings?.general?.occasion || "";
+
+        const upsertPastLogEntry = (ds, dateObj) => {
+          const existingEntry = newNonWorkingDaysLog.find(
+            (entry) => toUTCDateStr(entry.date) === ds
+          );
+          if (!existingEntry) {
+            newNonWorkingDaysLog.push({ date: dateObj, occasion: prevOccasion });
+          } else if (
+            prevOccasion.trim() &&
+            (!existingEntry.occasion || !String(existingEntry.occasion).trim())
+          ) {
+            existingEntry.occasion = prevOccasion;
+          }
+        };
 
         // Backfill intermediate days if it was previously false (multi-day non-working period)
         if (existingSettings?.general?.isWorkingDay === false && existingSettings?.updatedAt) {
           let curr = new Date(existingSettings.updatedAt);
           while (curr <= now) {
-            const cIST = new Date(curr.getTime() + 5.5 * 60 * 60 * 1000);
-            const cy = cIST.getUTCFullYear();
-            const cm = String(cIST.getUTCMonth() + 1).padStart(2, "0");
-            const cd = String(cIST.getUTCDate()).padStart(2, "0");
-            const ds = `${cy}-${cm}-${cd}`;
+            const ds = getISTDateStrNow(curr);
             if (ds !== todayDS) {
               const cMidnight = new Date(`${ds}T00:00:00.000Z`);
-              const alreadyRecorded = newNonWorkingDays.some(dt => new Date(dt).toISOString().split("T")[0] === ds);
+              const alreadyRecorded = newNonWorkingDays.some((dt) => toUTCDateStr(dt) === ds);
               if (!alreadyRecorded) {
                 newNonWorkingDays.push(cMidnight);
               }
-              const logAlreadyRecorded = newNonWorkingDaysLog.some(entry => new Date(entry.date).toISOString().split("T")[0] === ds);
-              if (!logAlreadyRecorded) {
-                newNonWorkingDaysLog.push({ date: new Date(`${ds}T00:00:00.000Z`), occasion: prevOccasion });
-              }
+              upsertPastLogEntry(ds, cMidnight);
             }
             curr = new Date(curr.getTime() + 24 * 60 * 60 * 1000);
           }
         }
 
-        // Helper to get the latest continuous block of dates (ignoring Fridays as gaps)
-        const getLatestBlockStrsTrue = (datesArray) => {
-          if (!datesArray || datesArray.length === 0) return [];
-          const sorted = [...datesArray].map(dt => new Date(dt)).sort((a, b) => a - b);
-          const maxDate = sorted[sorted.length - 1];
-          const block = new Set();
-          let curr = maxDate;
-          const dateStrs = new Set(sorted.map(d => d.toISOString().split("T")[0]));
-
-          for (let i = 0; i < 365; i++) {
-            const currStr = curr.toISOString().split("T")[0];
-            const isFriday = curr.getUTCDay() === 5;
-            if (dateStrs.has(currStr)) {
-              block.add(currStr);
-              curr = new Date(curr.getTime() - 24 * 60 * 60 * 1000);
-            } else if (isFriday) {
-              curr = new Date(curr.getTime() - 24 * 60 * 60 * 1000);
-            } else {
-              break;
-            }
-          }
-          return block;
-        };
-
         // Also backfill existing nonWorkingDays that don't have a log entry yet,
         // but ONLY for the latest continuous block (prevents overwriting old disconnected legacy dates)
-        const latestBlockStrsTrue = getLatestBlockStrsTrue(newNonWorkingDays);
+        const latestBlockStrsTrue = getLatestNonWorkingBlockStrs(newNonWorkingDays);
 
         newNonWorkingDays.forEach((dt) => {
-          const dateStr = new Date(dt).toISOString().split("T")[0];
+          const dateStr = toUTCDateStr(dt);
           if (latestBlockStrsTrue.has(dateStr) && dateStr !== todayDS) {
-            const logAlreadyRecorded = newNonWorkingDaysLog.some(
-              (entry) => new Date(entry.date).toISOString().split("T")[0] === dateStr
-            );
-            if (!logAlreadyRecorded) {
-              newNonWorkingDaysLog.push({
-                date: new Date(`${dateStr}T00:00:00.000Z`),
-                occasion: prevOccasion,
-              });
-            }
+            upsertPastLogEntry(dateStr, new Date(`${dateStr}T00:00:00.000Z`));
           }
         });
 
         updateData["general.nonWorkingDays"] = newNonWorkingDays.filter(
-          (dt) => new Date(dt).toISOString().split("T")[0] !== todayDS
+          (dt) => toUTCDateStr(dt) !== todayDS
         );
         updateData["general.nonWorkingDaysLog"] = newNonWorkingDaysLog.filter(
-          (entry) => new Date(entry.date).toISOString().split("T")[0] !== todayDS
+          (entry) => toUTCDateStr(entry.date) !== todayDS
         );
       }
     }
 
     // Section-level working day toggles (Senior Da-awa / Junior Da-awa)
-    // Add historical tracking similar to general nonWorkingDays
-    if (data.seniorDaawa_isWorkingDay !== undefined) {
-      updateData["general.seniorDaawa.isWorkingDay"] = data.seniorDaawa_isWorkingDay;
-      const now = new Date();
-      const todayIST = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
-      const todayDS = `${todayIST.getUTCFullYear()}-${String(todayIST.getUTCMonth() + 1).padStart(2, "0")}-${String(todayIST.getUTCDate()).padStart(2, "0")}`;
-      let snwd = [...(existingSettings?.general?.seniorDaawaNonWorkingDays || [])];
-      let snwdLog = [...(existingSettings?.general?.seniorDaawaNonWorkingDaysLog || [])];
-      const prevOccasion = existingSettings?.general?.seniorDaawa?.occasion || "Holiday";
+    const nowForSection = new Date();
+    const todaySectionDS = getISTDateStrNow(nowForSection);
+    for (const section of ["seniorDaawa", "juniorDaawa"]) {
+      const isWorkingKey = `${section}_isWorkingDay`;
+      const occasionKey = `${section}_occasion`;
+      const existingSection = existingSettings?.general?.[section];
 
-      if (data.seniorDaawa_isWorkingDay === false) {
-        if (!snwd.some((dt) => new Date(dt).toISOString().split("T")[0] === todayDS)) {
-          snwd.push(new Date(`${todayDS}T00:00:00.000Z`));
-        }
-        if (!snwdLog.some((l) => new Date(l.date).toISOString().split("T")[0] === todayDS)) {
-          snwdLog.push({ date: new Date(`${todayDS}T00:00:00.000Z`), occasion: data.seniorDaawa_occasion || prevOccasion });
-        }
-      } else {
-        // Backfill intermediate days if it was previously false
-        if (existingSettings?.general?.seniorDaawa?.isWorkingDay === false && snwd.length > 0) {
-          const latestDate = new Date(Math.max(...snwd.map(d => new Date(d).getTime())));
-          let curr = new Date(latestDate);
-          while (curr <= now) {
-            const cIST = new Date(curr.getTime() + 5.5 * 60 * 60 * 1000);
-            const ds = `${cIST.getUTCFullYear()}-${String(cIST.getUTCMonth() + 1).padStart(2, "0")}-${String(cIST.getUTCDate()).padStart(2, "0")}`;
-            if (ds !== todayDS) {
-              const cMidnight = new Date(`${ds}T00:00:00.000Z`);
-              if (!snwd.some((dt) => new Date(dt).toISOString().split("T")[0] === ds)) {
-                snwd.push(cMidnight);
-              }
-              if (!snwdLog.some((l) => new Date(l.date).toISOString().split("T")[0] === ds)) {
-                snwdLog.push({ date: cMidnight, occasion: prevOccasion });
-              }
-            }
-            curr = new Date(curr.getTime() + 24 * 60 * 60 * 1000);
-          }
-        }
-        snwd = snwd.filter((dt) => new Date(dt).toISOString().split("T")[0] !== todayDS);
-        snwdLog = snwdLog.filter((l) => new Date(l.date).toISOString().split("T")[0] !== todayDS);
+      if (data[isWorkingKey] !== undefined) {
+        updateData[`general.${section}.isWorkingDay`] = data[isWorkingKey];
+        const { days, log } = buildSectionNonWorkingUpdate({
+          isWorkingDay: data[isWorkingKey],
+          submittedOccasion: data[occasionKey],
+          existingSection,
+          existingDays: existingSettings?.general?.[`${section}NonWorkingDays`],
+          existingLog: existingSettings?.general?.[`${section}NonWorkingDaysLog`],
+          todayDS: todaySectionDS,
+          now: nowForSection,
+        });
+        updateData[`general.${section}NonWorkingDays`] = days;
+        updateData[`general.${section}NonWorkingDaysLog`] = log;
+      } else if (
+        data[occasionKey] !== undefined &&
+        existingSection?.isWorkingDay === false
+      ) {
+        const { days, log } = buildSectionNonWorkingUpdate({
+          isWorkingDay: false,
+          submittedOccasion: data[occasionKey],
+          existingSection,
+          existingDays: existingSettings?.general?.[`${section}NonWorkingDays`],
+          existingLog: existingSettings?.general?.[`${section}NonWorkingDaysLog`],
+          todayDS: todaySectionDS,
+          now: nowForSection,
+        });
+        updateData[`general.${section}NonWorkingDays`] = days;
+        updateData[`general.${section}NonWorkingDaysLog`] = log;
       }
-      updateData["general.seniorDaawaNonWorkingDays"] = snwd;
-      updateData["general.seniorDaawaNonWorkingDaysLog"] = snwdLog;
-    }
-    if (data.seniorDaawa_occasion !== undefined) {
-      updateData["general.seniorDaawa.occasion"] = data.seniorDaawa_occasion;
-    }
 
-    if (data.juniorDaawa_isWorkingDay !== undefined) {
-      updateData["general.juniorDaawa.isWorkingDay"] = data.juniorDaawa_isWorkingDay;
-      const now = new Date();
-      const todayIST = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
-      const todayDS = `${todayIST.getUTCFullYear()}-${String(todayIST.getUTCMonth() + 1).padStart(2, "0")}-${String(todayIST.getUTCDate()).padStart(2, "0")}`;
-      let jnwd = [...(existingSettings?.general?.juniorDaawaNonWorkingDays || [])];
-      let jnwdLog = [...(existingSettings?.general?.juniorDaawaNonWorkingDaysLog || [])];
-      const prevOccasion = existingSettings?.general?.juniorDaawa?.occasion || "Holiday";
-
-      if (data.juniorDaawa_isWorkingDay === false) {
-        if (!jnwd.some((dt) => new Date(dt).toISOString().split("T")[0] === todayDS)) {
-          jnwd.push(new Date(`${todayDS}T00:00:00.000Z`));
-        }
-        if (!jnwdLog.some((l) => new Date(l.date).toISOString().split("T")[0] === todayDS)) {
-          jnwdLog.push({ date: new Date(`${todayDS}T00:00:00.000Z`), occasion: data.juniorDaawa_occasion || prevOccasion });
-        }
-      } else {
-        // Backfill intermediate days if it was previously false
-        if (existingSettings?.general?.juniorDaawa?.isWorkingDay === false && jnwd.length > 0) {
-          const latestDate = new Date(Math.max(...jnwd.map(d => new Date(d).getTime())));
-          let curr = new Date(latestDate);
-          while (curr <= now) {
-            const cIST = new Date(curr.getTime() + 5.5 * 60 * 60 * 1000);
-            const ds = `${cIST.getUTCFullYear()}-${String(cIST.getUTCMonth() + 1).padStart(2, "0")}-${String(cIST.getUTCDate()).padStart(2, "0")}`;
-            if (ds !== todayDS) {
-              const cMidnight = new Date(`${ds}T00:00:00.000Z`);
-              if (!jnwd.some((dt) => new Date(dt).toISOString().split("T")[0] === ds)) {
-                jnwd.push(cMidnight);
-              }
-              if (!jnwdLog.some((l) => new Date(l.date).toISOString().split("T")[0] === ds)) {
-                jnwdLog.push({ date: cMidnight, occasion: prevOccasion });
-              }
-            }
-            curr = new Date(curr.getTime() + 24 * 60 * 60 * 1000);
-          }
-        }
-        jnwd = jnwd.filter((dt) => new Date(dt).toISOString().split("T")[0] !== todayDS);
-        jnwdLog = jnwdLog.filter((l) => new Date(l.date).toISOString().split("T")[0] !== todayDS);
+      if (data[occasionKey] !== undefined) {
+        updateData[`general.${section}.occasion`] = data[occasionKey];
       }
-      updateData["general.juniorDaawaNonWorkingDays"] = jnwd;
-      updateData["general.juniorDaawaNonWorkingDaysLog"] = jnwdLog;
-    }
-    if (data.juniorDaawa_occasion !== undefined) {
-      updateData["general.juniorDaawa.occasion"] = data.juniorDaawa_occasion;
     }
 
     // Festival - Build carefully

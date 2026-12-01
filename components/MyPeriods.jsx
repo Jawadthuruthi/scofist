@@ -14,7 +14,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 // Hooks and Utils
-import { formatDate, formatDateForDisplay, cn, getISTDate, getWhatsAppUrl, openWhatsAppChat, getPeriodTimeString } from "@/lib/utils";
+import { formatDate, formatDateForDisplay, cn, getISTDate, getISTDateString, getWhatsAppUrl, openWhatsAppChat, getPeriodTimeString } from "@/lib/utils";
+import { resolveSelectedDateWorkingStatus, combineSectionOccasions, getWeekdayFromDateString } from "@/lib/workingDays";
 import useCrud from "@/hooks/use-crud";
 import { fetchItems } from "@/lib/api";
 import Header from "./Header";
@@ -208,9 +209,12 @@ const MyPeriods = ({
     ],
     []
   );
-  const today = useMemo(() => days[selectedDateState.getDay()], [days, selectedDateState]);
-  const date = useMemo(() => formatDateForDisplay(selectedDateState), [selectedDateState]);
   const formattedDate = useMemo(() => formatDate(selectedDateState), [selectedDateState]);
+  const today = useMemo(
+    () => getWeekdayFromDateString(formattedDate) || days[selectedDateState.getDay()],
+    [formattedDate, days, selectedDateState]
+  );
+  const date = useMemo(() => formatDateForDisplay(selectedDateState), [selectedDateState]);
   const matchesInitialDate = Boolean(
     initialData && formattedDate === initialData.date && today === initialData.day
   );
@@ -303,13 +307,16 @@ const MyPeriods = ({
     0,
     {},
     {
-      staleTime: 1000 * 60 * 60,
-      refetchOnWindowFocus: false,
+      staleTime: 1000 * 60,
+      refetchOnWindowFocus: true,
       initialData: initialSettings ? { settings: initialSettings } : undefined,
       initialDataUpdatedAt: initialSettings ? mountTimestamp : undefined,
     }
   );
-  const settings = settingsQuery.data?.settings || initialSettings;
+  const settings =
+    settingsQuery.dataUpdatedAt && settingsQuery.dataUpdatedAt > mountTimestamp
+      ? settingsQuery.data?.settings || initialSettings
+      : initialSettings || settingsQuery.data?.settings;
 
   const canNavigateDate = useMemo(() => {
     if (isPrincipal) return true;
@@ -327,121 +334,25 @@ const MyPeriods = ({
     }
   }, [isPrincipal, settings, selectedDateState]);
 
-  // ── Per-date working status derived from historical logs ────────────────
-  // These check if the *selected date* (not today) was a non-working day by
-  // scanning the persistent nonWorkingDaysLog arrays in settings.
-  const selectedDateIsNonWorking = useMemo(() => {
-    if (!settings || !formattedDate) return false;
-    const log = settings.general?.nonWorkingDaysLog || [];
-    return log.some((entry) => {
-      if (!entry.date) return false;
-      const entryDS = new Date(entry.date);
-      const y = entryDS.getUTCFullYear();
-      const m = String(entryDS.getUTCMonth() + 1).padStart(2, "0");
-      const d = String(entryDS.getUTCDate()).padStart(2, "0");
-      return `${y}-${m}-${d}` === formattedDate;
-    });
-  }, [settings, formattedDate]);
+  // Current IST date string (timezone-independent) and selected-date status
+  const todayISTDateStr = getISTDateString(new Date());
+  const isViewingToday = formattedDate === todayISTDateStr;
 
-  const selectedDateOccasion = useMemo(() => {
-    if (!settings || !formattedDate) return "";
-    const log = settings.general?.nonWorkingDaysLog || [];
-    const entry = log.find((entry) => {
-      if (!entry.date) return false;
-      const entryDS = new Date(entry.date);
-      const y = entryDS.getUTCFullYear();
-      const m = String(entryDS.getUTCMonth() + 1).padStart(2, "0");
-      const d = String(entryDS.getUTCDate()).padStart(2, "0");
-      return `${y}-${m}-${d}` === formattedDate;
-    });
-    return entry?.occasion || "";
-  }, [settings, formattedDate]);
-
-  const selectedDateSeniorIsNonWorking = useMemo(() => {
-    if (!settings || !formattedDate) return false;
-    const log = settings.general?.seniorDaawaNonWorkingDaysLog || [];
-    return log.some((entry) => {
-      if (!entry.date) return false;
-      const entryDS = new Date(entry.date);
-      const y = entryDS.getUTCFullYear();
-      const m = String(entryDS.getUTCMonth() + 1).padStart(2, "0");
-      const d = String(entryDS.getUTCDate()).padStart(2, "0");
-      return `${y}-${m}-${d}` === formattedDate;
-    });
-  }, [settings, formattedDate]);
-
-  const selectedDateSeniorOccasion = useMemo(() => {
-    if (!settings || !formattedDate) return "";
-    const log = settings.general?.seniorDaawaNonWorkingDaysLog || [];
-    const entry = log.find((entry) => {
-      if (!entry.date) return false;
-      const entryDS = new Date(entry.date);
-      const y = entryDS.getUTCFullYear();
-      const m = String(entryDS.getUTCMonth() + 1).padStart(2, "0");
-      const d = String(entryDS.getUTCDate()).padStart(2, "0");
-      return `${y}-${m}-${d}` === formattedDate;
-    });
-    return entry?.occasion || "";
-  }, [settings, formattedDate]);
-
-  const selectedDateJuniorIsNonWorking = useMemo(() => {
-    if (!settings || !formattedDate) return false;
-    const log = settings.general?.juniorDaawaNonWorkingDaysLog || [];
-    return log.some((entry) => {
-      if (!entry.date) return false;
-      const entryDS = new Date(entry.date);
-      const y = entryDS.getUTCFullYear();
-      const m = String(entryDS.getUTCMonth() + 1).padStart(2, "0");
-      const d = String(entryDS.getUTCDate()).padStart(2, "0");
-      return `${y}-${m}-${d}` === formattedDate;
-    });
-  }, [settings, formattedDate]);
-
-  const selectedDateJuniorOccasion = useMemo(() => {
-    if (!settings || !formattedDate) return "";
-    const log = settings.general?.juniorDaawaNonWorkingDaysLog || [];
-    const entry = log.find((entry) => {
-      if (!entry.date) return false;
-      const entryDS = new Date(entry.date);
-      const y = entryDS.getUTCFullYear();
-      const m = String(entryDS.getUTCMonth() + 1).padStart(2, "0");
-      const d = String(entryDS.getUTCDate()).padStart(2, "0");
-      return `${y}-${m}-${d}` === formattedDate;
-    });
-    return entry?.occasion || "";
-  }, [settings, formattedDate]);
-
-  // True when the teacher is viewing today (not a past date)
-  const isViewingToday = useMemo(
-    () => formattedDate === formatDate(getISTDate()),
-    [formattedDate]
+  const workingStatus = useMemo(
+    () =>
+      resolveSelectedDateWorkingStatus({
+        settings,
+        dateStr: formattedDate,
+        todayDateStr: todayISTDateStr,
+        weekday: today,
+        snapshotData,
+      }),
+    [settings, formattedDate, todayISTDateStr, today, snapshotData]
   );
 
-  // isWorkingDay for the *selected* date.
-  // Rules:
-  //  • If the date appears in the log → non-working (always, regardless of today's setting)
-  //  • If the date is TODAY and NOT in the log → use the live settings flag
-  //  • If the date is a PAST day and NOT in the log → it was a working day
-  //    (do NOT fall back to today's isWorkingDay — that would bleed today's
-  //    occasion name onto past working days when today is non-working)
-  const isSelectedDateWorkingDay = useMemo(() => {
-    if (selectedDateIsNonWorking) return false;
-    if (!isViewingToday && snapshotData && snapshotData.isWorkingDay === false) return false;
-    if (isViewingToday) return settings?.general?.isWorkingDay !== false;
-    return true; // past day, not in the non-working log → it was a working day
-  }, [selectedDateIsNonWorking, isViewingToday, settings, snapshotData]);
-
-  const isSelectedDateSeniorOn = useMemo(() => {
-    if (selectedDateSeniorIsNonWorking) return false;
-    if (isViewingToday) return settings?.general?.seniorDaawa?.isWorkingDay !== false;
-    return true;
-  }, [selectedDateSeniorIsNonWorking, isViewingToday, settings]);
-
-  const isSelectedDateJuniorOn = useMemo(() => {
-    if (selectedDateJuniorIsNonWorking) return false;
-    if (isViewingToday) return settings?.general?.juniorDaawa?.isWorkingDay !== false;
-    return true;
-  }, [selectedDateJuniorIsNonWorking, isViewingToday, settings]);
+  const isSelectedDateWorkingDay = workingStatus.isWorkingDay;
+  const isSelectedDateSeniorOn = workingStatus.isSeniorWorkingDay;
+  const isSelectedDateJuniorOn = workingStatus.isJuniorWorkingDay;
 
   // Fetch timetable snapshot whenever the user browses a past date
   useEffect(() => {
@@ -1472,7 +1383,7 @@ const MyPeriods = ({
                     setSelectedDateState(newDate);
                   }
                 }}
-                disabled={formatDate(selectedDateState) === formatDate(getISTDate())}
+                disabled={isViewingToday}
                 title="Next Day"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -1711,29 +1622,55 @@ const MyPeriods = ({
           ) : (
             <div className="text-center p-8 border rounded-md font-bold text-muted-foreground text-lg">
               {(() => {
-                // Use per-date non-working status (historical log) so that
-                // browsing a past non-working day shows the correct occasion.
+                if (today === "Friday") {
+                  return "No periods scheduled for Friday.";
+                }
+
+                const renderNonWorkingMessage = (occasion, fallbackText) => {
+                  if (!occasion) return fallbackText;
+                  return (
+                    <div className="space-y-1">
+                      <p className="text-foreground">{occasion}</p>
+                      <p className="text-sm font-normal text-muted-foreground">
+                        {fallbackText}
+                      </p>
+                    </div>
+                  );
+                };
+
                 if (!isSelectedDateWorkingDay) {
-                  return selectedDateOccasion
-                    || settings?.general?.occasion
-                    || "This is a non-working day.";
+                  return renderNonWorkingMessage(
+                    workingStatus.generalOccasion,
+                    "This is a non-working day."
+                  );
                 }
                 if (!isSelectedDateSeniorOn && !isSelectedDateJuniorOn) {
-                  return selectedDateSeniorOccasion
-                    || selectedDateJuniorOccasion
-                    || settings?.general?.seniorDaawa?.occasion
-                    || settings?.general?.juniorDaawa?.occasion
-                    || "Both sections are off today.";
+                  const combinedOccasion = combineSectionOccasions(
+                    workingStatus.seniorOccasion,
+                    workingStatus.juniorOccasion
+                  );
+                  return renderNonWorkingMessage(
+                    combinedOccasion,
+                    isViewingToday
+                      ? "Both sections are off today."
+                      : "Both sections were off on this day."
+                  );
                 }
                 if (!isSelectedDateSeniorOn) {
-                  return selectedDateSeniorOccasion
-                    || settings?.general?.seniorDaawa?.occasion
-                    || "Senior Da-awa section is off today.";
+                  return renderNonWorkingMessage(
+                    workingStatus.seniorOccasion,
+                    isViewingToday
+                      ? "Senior Da-awa section is off today."
+                      : "Senior Da-awa section was off on this day."
+                  );
                 }
                 if (!isSelectedDateJuniorOn) {
-                  return selectedDateJuniorOccasion
-                    || settings?.general?.juniorDaawa?.occasion
-                    || "Junior Da-awa section is off today.";
+                  return renderNonWorkingMessage(
+                    workingStatus.juniorOccasion,
+                    isViewingToday
+                      ? "Junior Da-awa section is off today."
+                      : "Junior Da-awa section was off on this day."
+                  );
                 }
                 return "No periods scheduled for " + today + ".";
               })()}

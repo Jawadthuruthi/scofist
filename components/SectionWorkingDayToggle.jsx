@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { combineSectionOccasions } from "@/lib/workingDays";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -111,6 +114,8 @@ function SectionCard({
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function SectionWorkingDayToggle({ apiKey, general }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const [bothOn, setBothOn] = useState(general?.isWorkingDay !== false);
   const [bothOccasion, setBothOccasion] = useState(general?.occasion || "");
 
@@ -266,11 +271,19 @@ export default function SectionWorkingDayToggle({ apiKey, general }) {
 
   const handleSave = async () => {
     setLoading(true);
+    const effectiveBothOccasion = bothOn
+      ? ""
+      : bothOccasion.trim() || combineSectionOccasions(seniorOccasion, juniorOccasion);
+
+    if (!bothOn && !bothOccasion.trim() && effectiveBothOccasion) {
+      setBothOccasion(effectiveBothOccasion);
+    }
+
     try {
       await patchSettings(
         {
           isWorkingDay: bothOn,
-          occasion: bothOn ? "" : bothOccasion,
+          occasion: effectiveBothOccasion,
           seniorDaawa_isWorkingDay: seniorOn,
           seniorDaawa_occasion: seniorOn ? "" : seniorOccasion,
           juniorDaawa_isWorkingDay: juniorOn,
@@ -278,6 +291,8 @@ export default function SectionWorkingDayToggle({ apiKey, general }) {
         },
         apiKey
       );
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      router.refresh();
       toast.success("Settings saved successfully");
     } catch (err) {
       toast.error(err.message);
