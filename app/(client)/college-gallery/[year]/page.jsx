@@ -102,7 +102,7 @@ function GalleryContent({ initialYear }) {
   };
 
   return (
-    <div className="relative min-h-screen bg-[#080c09] text-[#ded9ce] flex flex-col selection:bg-emerald-900/50 selection:text-emerald-100 font-sans">
+    <div className="relative min-h-screen bg-[#080c09] text-[#ded9ce] flex flex-col selection:bg-emerald-900/50 selection:text-emerald-100 font-montserrat">
       {/* Subtle atmospheric ground */}
       <div
         className="pointer-events-none fixed inset-0 z-0 opacity-20"
@@ -131,7 +131,7 @@ function GalleryContent({ initialYear }) {
                   Campus Archives & Visual Records
                 </span>
               </div>
-              <h1 className="text-3xl sm:text-4xl md:text-5xl font-normal text-[#f7f5ee] font-['Playfair_Display',serif] tracking-tight">
+              <h1 className="text-3xl sm:text-4xl md:text-5xl font-normal text-[#f7f5ee] tracking-tight">
                 College Gallery
               </h1>
               <p className="mt-2 text-sm sm:text-base text-[#a6a095] max-w-xl leading-relaxed">

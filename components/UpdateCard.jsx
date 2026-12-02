@@ -35,10 +35,10 @@ export default function UpdateCard({ update }) {
                 {update.date ? format(new Date(update.date), "MMM d, yyyy") : "Recent"}
               </span>
             </div>
-            <h2 className="font-['Playfair_Display',serif] text-xl font-normal text-[#f7f5ee] group-hover:text-white transition-colors line-clamp-2 leading-snug mb-2.5">
+            <h2 className="text-xl font-normal text-[#f7f5ee] group-hover:text-white transition-colors line-clamp-2 leading-snug mb-2.5">
               {update.heading}
             </h2>
-            <p className="text-[#a6a095] text-sm leading-relaxed line-clamp-3 mb-4 flex-1 font-sans">
+            <p className="text-[#a6a095] text-sm leading-relaxed line-clamp-3 mb-4 flex-1">
               {update.news}
             </p>
 

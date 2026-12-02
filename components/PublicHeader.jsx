@@ -22,7 +22,6 @@ export default function PublicHeader({
   centered = false,
 }) {
   const displayLogo = centerLogo || logo || leftLogo;
-  const displayName = name || "Sa-adiya College of Integrated Studies";
 
   return (
     <header
@@ -36,10 +35,10 @@ export default function PublicHeader({
       <Link
         href="/"
         className="group flex items-center min-w-0 flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent rounded-full transition-transform duration-200 active:scale-[0.995]"
-        aria-label={`${displayName} — Home`}
+        aria-label="Jamia Sa-adiya Arabia — Home"
       >
         {/* Left: Brand Crest & Institutional Title */}
-        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 pr-2">
+        <div className="flex items-center gap-2 sm:gap-3.5 min-w-0 w-full sm:pr-2">
           {displayLogo ? (
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#0d1810] dark:bg-white border border-[#23422c]/70 dark:border-neutral-200 p-0.5 flex items-center justify-center shrink-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.12),0_2px_4px_rgba(0,0,0,0.25)] group-hover:border-[#386444] dark:group-hover:border-emerald-300 transition-all duration-300">
               <img
@@ -58,12 +57,9 @@ export default function PublicHeader({
             </div>
           )}
 
-          <div className="flex flex-col text-left truncate">
+          <div className="flex flex-col flex-1 min-w-0 text-center sm:text-left">
             <span className="text-xs sm:text-[14px] font-semibold tracking-tight text-neutral-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition-colors duration-200 leading-snug truncate">
-              {displayName}
-            </span>
-            <span className="text-[11px] text-neutral-600 dark:text-white/80 font-medium tracking-normal leading-tight hidden sm:block truncate">
-              Jamia Sa-adiya Arabia · Kasaragod, Kerala
+              Jamia Sa-adiya Arabia
             </span>
           </div>
         </div>
@@ -77,7 +73,7 @@ export default function PublicHeader({
             <span className="text-xs font-semibold text-neutral-900 dark:text-white leading-tight">
               Est. 2006
             </span>
-            <span className="text-[10.5px] font-sans text-neutral-600 dark:text-white/75 font-medium tracking-normal leading-tight">
+            <span className="text-[10.5px] text-neutral-600 dark:text-white/75 font-medium tracking-normal leading-tight">
               Kasaragod Campus
             </span>
           </div>

@@ -35,7 +35,7 @@ export default function Footer({
   const instagram = ensureAbsoluteUrl(settings?.institution?.contact?.instagram) || "https://instagram.com/jawad_thuruthi";
 
   const quickLinks = [
-    { href: "/", label: "Sa-adiya" },
+    { href: "https://www.sa-adiya.org", label: "Sa-adiya", external: true },
     { href: "/articles", label: "Articles" },
     { href: "/college-gallery", label: "Gallery" },
     { href: "/updates", label: "Updates" },
@@ -92,14 +92,25 @@ export default function Footer({
               Quick Links
             </h4>
             <ul className="space-y-2 text-sm">
-              {quickLinks.map(({ href, label }) => (
+              {quickLinks.map(({ href, label, external }) => (
                 <li key={href}>
-                  <Link
-                    href={href}
-                    className="text-[#9aada0] hover:text-white transition-colors"
-                  >
-                    {label}
-                  </Link>
+                  {external ? (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#9aada0] hover:text-white transition-colors"
+                    >
+                      {label}
+                    </a>
+                  ) : (
+                    <Link
+                      href={href}
+                      className="text-[#9aada0] hover:text-white transition-colors"
+                    >
+                      {label}
+                    </Link>
+                  )}
                 </li>
               ))}
             </ul>

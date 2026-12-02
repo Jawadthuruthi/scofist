@@ -50,7 +50,7 @@ export default function ArticleCard({ article }) {
               </span>
             )}
           </div>
-          <h2 className="font-['Playfair_Display',serif] text-xl font-normal text-[#f7f5ee] group-hover:text-white transition-colors line-clamp-2 leading-snug mb-2.5">
+          <h2 className="text-xl font-normal text-[#f7f5ee] group-hover:text-white transition-colors line-clamp-2 leading-snug mb-2.5">
             {article.title}
           </h2>
           <p className="text-[#a6a095] text-sm leading-relaxed line-clamp-3 flex-1 mb-4">

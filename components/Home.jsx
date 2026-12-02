@@ -70,14 +70,10 @@ export default function Home({ settings }) {
             <div className="flex flex-col items-center my-auto sm:my-0">
               <h1
                 id="hero-title"
-                className="text-3xl sm:text-5xl md:text-6xl font-bold text-white leading-tight max-w-3xl mx-auto text-balance mb-3 sm:mb-4"
+                className="text-3xl sm:text-5xl md:text-6xl font-bold text-white leading-tight max-w-3xl mx-auto text-balance mb-0 sm:mb-10"
               >
                 {institutionName}
               </h1>
-
-              <p className="mt-2 sm:mt-3 mb-0 sm:mb-10 max-w-xl mx-auto text-sm sm:text-base text-white/80 leading-relaxed font-normal">
-                {institutionTagline}
-              </p>
             </div>
 
             {/* Action Navigation: Hero Buttons */}

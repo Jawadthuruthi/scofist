@@ -135,7 +135,7 @@ export default function LoginPage() {
 
   return (
     <div
-      className="relative flex min-h-screen flex-col items-center justify-center p-4 bg-[#080c09] text-[#ded9ce] selection:bg-emerald-900/50 selection:text-emerald-100 font-sans"
+      className="relative flex min-h-screen flex-col items-center justify-center p-4 bg-[#080c09] text-[#ded9ce] selection:bg-emerald-900/50 selection:text-emerald-100 font-montserrat"
     >
       {/* Subtle atmospheric ground */}
       <div
@@ -166,7 +166,7 @@ export default function LoginPage() {
                 />
               </div>
             )}
-            <CardTitle className="text-2xl font-normal text-[#f7f5ee] font-['Playfair_Display',serif] tracking-tight">
+            <CardTitle className="text-2xl font-normal text-[#f7f5ee] tracking-tight">
               {institutionName || "Official Access Portal"}
             </CardTitle>
           </div>

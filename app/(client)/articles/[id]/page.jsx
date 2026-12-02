@@ -59,7 +59,7 @@ export default async function ArticleDetailPage({ params }) {
   const orgName = settings?.org?.name || "Organisation";
 
   return (
-    <div className="relative min-h-screen bg-[#080c09] text-[#ded9ce] selection:bg-emerald-900/50 selection:text-emerald-100 font-sans flex flex-col">
+    <div className="relative min-h-screen bg-[#080c09] text-[#ded9ce] selection:bg-emerald-900/50 selection:text-emerald-100 font-montserrat flex flex-col">
       {/* Subtle atmospheric ground */}
       <div
         className="pointer-events-none fixed inset-0 z-0 opacity-20"
@@ -103,7 +103,7 @@ export default async function ArticleDetailPage({ params }) {
                   </div>
                 )}
               </div>
-              <h1 className="font-['Playfair_Display',serif] text-3xl sm:text-5xl font-normal text-[#f7f5ee] leading-[1.2]">
+              <h1 className="text-3xl sm:text-5xl font-normal text-[#f7f5ee] leading-[1.2]">
                 {article.title}
               </h1>
             </header>
@@ -121,7 +121,7 @@ export default async function ArticleDetailPage({ params }) {
 
             {/* Content */}
             <div className="prose prose-invert max-w-none">
-              <p className="text-base sm:text-lg text-[#ded9ce] leading-relaxed whitespace-pre-wrap font-sans">
+              <p className="text-base sm:text-lg text-[#ded9ce] leading-relaxed whitespace-pre-wrap">
                 {article.content}
               </p>
             </div>
