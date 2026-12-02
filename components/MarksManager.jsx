@@ -1422,8 +1422,8 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
 
             {/* ── Results View ──────────────────────────────────────────────── */}
             {showResult && (
-                <div className="rounded border overflow-x-auto print:overflow-visible">
-                    <div className="bg-muted px-4 py-3 flex items-center justify-between print:hidden">
+                <div className="rounded border overflow-hidden print:border-none print:overflow-visible">
+                    <div className="bg-muted px-4 py-3 flex items-center justify-between border-b print:hidden">
                         <div className="flex items-center gap-2">
                             <Trophy className="w-4 h-4 text-yellow-500" />
                             <span className="font-semibold text-sm">Results</span>
@@ -1498,7 +1498,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                     </div>
                     {resultExam ? (
                         resultType === "class-wise" ? (
-                            <div ref={printRef} className="p-0 sm:p-4 bg-white dark:bg-transparent">
+                            <div ref={printRef} className="p-0 sm:p-4 bg-white dark:bg-transparent print:p-0">
                                 {/* PDF/Print Header */}
                                 <div className="hidden print:block mb-4">
                                     <div className="flex items-center justify-between px-6 py-4 border-b-2 border-gray-300">
@@ -1527,111 +1527,113 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                     )}
                                 </div>
 
-                                <table className="w-full text-sm border-collapse">
-                                    <thead className="bg-muted/60 print:bg-gray-100">
-                                        <tr>
-                                            <th className="p-3 text-center border font-bold" rowSpan={hasAnySubColsResult ? 2 : 1}>Rank</th>
-                                            <th className="p-3 text-left border font-bold w-20" rowSpan={hasAnySubColsResult ? 2 : 1}>Adm. No</th>
-                                            <th className="p-3 text-left border font-bold" rowSpan={hasAnySubColsResult ? 2 : 1}>Student</th>
-                                            {(resultExam.subjects || []).map((s, i) => {
-                                                const scs = s.subColumns || [];
-                                                if (scs.length > 0) {
-                                                    return (
-                                                        <th key={i} colSpan={scs.length + 1} className="p-2 text-center border font-bold bg-muted/30">
-                                                            {s.name || `Col ${i + 1}`}
-                                                        </th>
-                                                    );
-                                                }
-                                                return (
-                                                    <th key={i} rowSpan={hasAnySubColsResult ? 2 : 1} className="p-3 text-center border font-bold">
-                                                        {typeof s === "string" ? s : (s.name || `Col ${i + 1}`)}
-                                                        {s.maxMark && <div className="text-[10px] font-normal opacity-70">Max: {s.maxMark}</div>}
-                                                    </th>
-                                                );
-                                            })}
-                                            <th className="p-3 text-center border font-bold bg-blue-50 dark:bg-blue-950 text-blue-900 dark:text-blue-200 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>Total</th>
-                                            <th className="p-3 text-center border font-bold bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-200 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>%</th>
-                                            <th className="p-3 text-center border font-bold bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>Remark</th>
-                                        </tr>
-                                        {hasAnySubColsResult && (
+                                <div className="overflow-auto max-h-[68dvh] md:max-h-[max(320px,calc(100dvh-19rem))] sm:rounded sm:border print:border-none print:overflow-visible print:max-h-none">
+                                    <table className="w-full text-sm border-separate border-spacing-0 [&_thead>tr:first-child>th:last-child]:border-r-0 [&_tbody>tr>td:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0 print:border-collapse">
+                                        <thead className="sticky top-0 z-10 bg-muted print:static print:bg-gray-100">
                                             <tr>
+                                                <th className="p-3 text-center border-r border-b bg-muted font-bold" rowSpan={hasAnySubColsResult ? 2 : 1}>Rank</th>
+                                                <th className="p-3 text-left border-r border-b bg-muted font-bold w-20" rowSpan={hasAnySubColsResult ? 2 : 1}>Adm. No</th>
+                                                <th className="p-3 text-left border-r border-b bg-muted font-bold" rowSpan={hasAnySubColsResult ? 2 : 1}>Student</th>
                                                 {(resultExam.subjects || []).map((s, i) => {
                                                     const scs = s.subColumns || [];
                                                     if (scs.length > 0) {
                                                         return (
-                                                            <React.Fragment key={i}>
-                                                                {scs.map((sc, j) => (
-                                                                    <th key={`${i}-${j}`} className="p-2 text-center border font-bold text-xs">
-                                                                        <div>{sc.name}</div>
-                                                                        <div className="text-[9px] font-normal opacity-70">({sc.passMark}/{sc.maxMark})</div>
-                                                                    </th>
-                                                                ))}
-                                                                <th key={`${i}-sub`} className="p-2 text-center border font-bold text-xs bg-blue-50/50 dark:bg-blue-950/50 text-foreground">Total</th>
-                                                            </React.Fragment>
+                                                            <th key={i} colSpan={scs.length + 1} className="p-2 text-center border-r border-b font-bold bg-muted">
+                                                                {s.name || `Col ${i + 1}`}
+                                                            </th>
                                                         );
                                                     }
-                                                    return null;
-                                                })}
-                                            </tr>
-                                        )}
-                                    </thead>
-                                    <tbody>
-                                        {resultViewStats.map(stat => (
-                                            <tr
-                                                key={stat.studentId}
-                                                className={`border ${stat.rank === 1
-                                                    ? "bg-yellow-50 dark:bg-yellow-950/30"
-                                                    : stat.rank === 2
-                                                        ? "bg-slate-50 dark:bg-slate-800/30"
-                                                        : stat.rank === 3
-                                                            ? "bg-orange-50 dark:bg-orange-950/30"
-                                                            : "hover:bg-muted/30"
-                                                    }`}
-                                            >
-                                                <td className="p-2 text-center font-bold text-lg border">
-                                                    {stat.rank === 1 ? "🥇" : stat.rank === 2 ? "🥈" : stat.rank === 3 ? "🥉" : stat.rank}
-                                                </td>
-                                                <td className="p-2 font-medium border">{stat.studentId}</td>
-                                                <td className="p-2 font-medium border">{stat.studentName}</td>
-                                                {(resultExam.subjects || []).map((subj, i) => {
-                                                    const subjName = typeof subj === "string" ? subj : subj.name;
-                                                    const scs = subj.subColumns || [];
-                                                    const markVal = stat.marksMap[subjName];
-                                                    if (scs.length > 0) {
-                                                        const subjTotal = scs.reduce((sum, sc) => {
-                                                            return sum + ((markVal && typeof markVal === "object") ? (Number(markVal[sc.name]) || 0) : 0);
-                                                        }, 0);
-                                                        return (
-                                                            <React.Fragment key={i}>
-                                                                {scs.map((sc, j) => {
-                                                                    const val = (markVal && typeof markVal === "object") ? markVal[sc.name] : undefined;
-                                                                    const isFailed = val !== undefined && val !== "" && Number(val) < (Number(sc.passMark) || 0);
-                                                                    return (
-                                                                        <td key={`${i}-${j}`} className={`p-2 text-center border ${isFailed ? "text-red-600 font-bold" : ""}`}>
-                                                                            {val ?? "-"}
-                                                                        </td>
-                                                                    );
-                                                                })}
-                                                                <td className="p-2 text-center font-semibold text-blue-800 dark:text-blue-300 bg-blue-50/30 dark:bg-blue-950/30 border">{subjTotal || "-"}</td>
-                                                            </React.Fragment>
-                                                        );
-                                                    }
-                                                    const isFailed = markVal !== undefined && markVal !== null && typeof markVal !== "object" && Number(markVal) < (Number(subj.passMark) || 0);
                                                     return (
-                                                        <td key={i} className={`p-2 text-center border ${isFailed ? "text-red-600 font-bold" : ""}`}>
-                                                            {typeof markVal === "object" ? "-" : (markVal ?? "-")}
-                                                        </td>
+                                                        <th key={i} rowSpan={hasAnySubColsResult ? 2 : 1} className="p-3 text-center border-r border-b bg-muted font-bold">
+                                                            {typeof s === "string" ? s : (s.name || `Col ${i + 1}`)}
+                                                            {s.maxMark && <div className="text-[10px] font-normal opacity-70">Max: {s.maxMark}</div>}
+                                                        </th>
                                                     );
                                                 })}
-                                                <td className="p-2 text-center font-bold border text-blue-700 dark:text-blue-300 print:text-black">{stat.total}</td>
-                                                <td className="p-2 text-center font-bold border text-green-700 dark:text-green-300 print:text-black">{stat.percentage}%</td>
-                                                <td className={`p-2 text-center font-bold border ${stat.remark === "Pass" ? "text-green-600 print:text-green-700" : stat.remark === "Fail" || stat.remark === "Failed" ? "text-red-600 print:text-red-700" : "text-blue-600 print:text-blue-700"}`}>
-                                                    {stat.remark === "Pass" ? "Passed" : stat.remark === "Fail" ? "Failed" : stat.remark}
-                                                </td>
+                                                <th className="p-3 text-center border-r border-b font-bold bg-blue-50 dark:bg-blue-950 text-blue-900 dark:text-blue-200 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>Total</th>
+                                                <th className="p-3 text-center border-r border-b font-bold bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-200 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>%</th>
+                                                <th className="p-3 text-center border-r border-b font-bold bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>Remark</th>
                                             </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
+                                            {hasAnySubColsResult && (
+                                                <tr>
+                                                    {(resultExam.subjects || []).map((s, i) => {
+                                                        const scs = s.subColumns || [];
+                                                        if (scs.length > 0) {
+                                                            return (
+                                                                <React.Fragment key={i}>
+                                                                    {scs.map((sc, j) => (
+                                                                        <th key={`${i}-${j}`} className="p-2 text-center border-r border-b bg-muted font-bold text-xs">
+                                                                            <div>{sc.name}</div>
+                                                                            <div className="text-[9px] font-normal opacity-70">({sc.passMark}/{sc.maxMark})</div>
+                                                                        </th>
+                                                                    ))}
+                                                                    <th key={`${i}-sub`} className="p-2 text-center border-r border-b font-bold text-xs bg-blue-50 dark:bg-blue-950 text-foreground">Total</th>
+                                                                </React.Fragment>
+                                                            );
+                                                        }
+                                                        return null;
+                                                    })}
+                                                </tr>
+                                            )}
+                                        </thead>
+                                        <tbody>
+                                            {resultViewStats.map(stat => (
+                                                <tr
+                                                    key={stat.studentId}
+                                                    className={`${stat.rank === 1
+                                                        ? "bg-yellow-50 dark:bg-yellow-950/30"
+                                                        : stat.rank === 2
+                                                            ? "bg-slate-50 dark:bg-slate-800/30"
+                                                            : stat.rank === 3
+                                                                ? "bg-orange-50 dark:bg-orange-950/30"
+                                                                : "hover:bg-muted/30"
+                                                        }`}
+                                                >
+                                                    <td className="p-2 text-center font-bold text-lg border-r border-b">
+                                                        {stat.rank === 1 ? "🥇" : stat.rank === 2 ? "🥈" : stat.rank === 3 ? "🥉" : stat.rank}
+                                                    </td>
+                                                    <td className="p-2 font-medium border-r border-b">{stat.studentId}</td>
+                                                    <td className="p-2 font-medium border-r border-b">{stat.studentName}</td>
+                                                    {(resultExam.subjects || []).map((subj, i) => {
+                                                        const subjName = typeof subj === "string" ? subj : subj.name;
+                                                        const scs = subj.subColumns || [];
+                                                        const markVal = stat.marksMap[subjName];
+                                                        if (scs.length > 0) {
+                                                            const subjTotal = scs.reduce((sum, sc) => {
+                                                                return sum + ((markVal && typeof markVal === "object") ? (Number(markVal[sc.name]) || 0) : 0);
+                                                            }, 0);
+                                                            return (
+                                                                <React.Fragment key={i}>
+                                                                    {scs.map((sc, j) => {
+                                                                        const val = (markVal && typeof markVal === "object") ? markVal[sc.name] : undefined;
+                                                                        const isFailed = val !== undefined && val !== "" && Number(val) < (Number(sc.passMark) || 0);
+                                                                        return (
+                                                                            <td key={`${i}-${j}`} className={`p-2 text-center border-r border-b ${isFailed ? "text-red-600 font-bold" : ""}`}>
+                                                                                {val ?? "-"}
+                                                                            </td>
+                                                                        );
+                                                                    })}
+                                                                    <td className="p-2 text-center font-semibold text-blue-800 dark:text-blue-300 bg-blue-50/30 dark:bg-blue-950/30 border-r border-b">{subjTotal || "-"}</td>
+                                                                </React.Fragment>
+                                                            );
+                                                        }
+                                                        const isFailed = markVal !== undefined && markVal !== null && typeof markVal !== "object" && Number(markVal) < (Number(subj.passMark) || 0);
+                                                        return (
+                                                            <td key={i} className={`p-2 text-center border-r border-b ${isFailed ? "text-red-600 font-bold" : ""}`}>
+                                                                {typeof markVal === "object" ? "-" : (markVal ?? "-")}
+                                                            </td>
+                                                        );
+                                                    })}
+                                                    <td className="p-2 text-center font-bold border-r border-b text-blue-700 dark:text-blue-300 print:text-black">{stat.total}</td>
+                                                    <td className="p-2 text-center font-bold border-r border-b text-green-700 dark:text-green-300 print:text-black">{stat.percentage}%</td>
+                                                    <td className={`p-2 text-center font-bold border-r border-b ${stat.remark === "Pass" ? "text-green-600 print:text-green-700" : stat.remark === "Fail" || stat.remark === "Failed" ? "text-red-600 print:text-red-700" : "text-blue-600 print:text-blue-700"}`}>
+                                                        {stat.remark === "Pass" ? "Passed" : stat.remark === "Fail" ? "Failed" : stat.remark}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
 
                                 <style jsx global>{`
                                     @media print {
@@ -1700,16 +1702,16 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                         </div>
                                                     </div>
                                                 </div>
-                                                <div className="overflow-x-auto print:overflow-visible -mx-4 sm:mx-0 print:mx-0">
+                                                <div className="overflow-auto max-h-[65dvh] print:overflow-visible print:max-h-none -mx-4 sm:mx-0 print:mx-0 mb-6">
                                                     {uniqueSubColNames.length > 0 ? (
-                                                        <table className="w-full text-left mb-6 border-collapse text-sm">
-                                                            <thead>
-                                                                <tr className="bg-muted/60">
-                                                                    <th className="p-3 border font-bold">Subject</th>
+                                                        <table className="w-full text-left border-separate border-spacing-0 border-l print:border-collapse print:border-l-0 text-sm">
+                                                            <thead className="sticky top-0 z-10 bg-muted print:static">
+                                                                <tr className="bg-muted">
+                                                                    <th className="p-3 border-t border-r border-b bg-muted font-bold">Subject</th>
                                                                     {uniqueSubColNames.map(name => (
-                                                                        <th key={name} className="p-3 border text-center font-bold">{name}</th>
+                                                                        <th key={name} className="p-3 border-t border-r border-b bg-muted text-center font-bold">{name}</th>
                                                                     ))}
-                                                                    <th className="p-3 border text-center font-bold">Total</th>
+                                                                    <th className="p-3 border-t border-r border-b bg-muted text-center font-bold">Total</th>
                                                                 </tr>
                                                             </thead>
                                                             <tbody>
@@ -1739,7 +1741,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
 
                                                                     return (
                                                                         <tr key={i}>
-                                                                            <td className="p-3 border font-medium">{subjName}</td>
+                                                                            <td className="p-3 border-r border-b font-medium">{subjName}</td>
                                                                             {uniqueSubColNames.map(name => {
                                                                                 let val = "-";
                                                                                 let subFailed = false;
@@ -1754,12 +1756,12 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                     }
                                                                                 }
                                                                                 return (
-                                                                                    <td key={name} className={`p-3 border text-center ${subFailed ? "text-red-600 font-bold" : ""}`}>
+                                                                                    <td key={name} className={`p-3 border-r border-b text-center ${subFailed ? "text-red-600 font-bold" : ""}`}>
                                                                                         {val}
                                                                                     </td>
                                                                                 );
                                                                             })}
-                                                                            <td className={`p-3 border text-center font-bold ${isFailed ? "text-red-600" : ""}`}>
+                                                                            <td className={`p-3 border-r border-b text-center font-bold ${isFailed ? "text-red-600" : ""}`}>
                                                                                 {displayMark !== "N/A" ? (
                                                                                     <>
                                                                                         <span className="font-semibold">{displayMark}</span>{" "}
@@ -1773,12 +1775,12 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                             </tbody>
                                                         </table>
                                                     ) : (
-                                                        <table className="w-full text-left mb-6 border-collapse text-sm">
-                                                            <thead>
-                                                                <tr className="bg-muted/60">
-                                                                    <th className="p-3 border font-bold">Subject</th>
-                                                                    <th className="p-3 border text-center font-bold">Max Mark</th>
-                                                                    <th className="p-3 border text-center font-bold">Marks Obtained</th>
+                                                        <table className="w-full text-left border-separate border-spacing-0 border-l print:border-collapse print:border-l-0 text-sm">
+                                                            <thead className="sticky top-0 z-10 bg-muted print:static">
+                                                                <tr className="bg-muted">
+                                                                    <th className="p-3 border-t border-r border-b bg-muted font-bold">Subject</th>
+                                                                    <th className="p-3 border-t border-r border-b bg-muted text-center font-bold">Max Mark</th>
+                                                                    <th className="p-3 border-t border-r border-b bg-muted text-center font-bold">Marks Obtained</th>
                                                                 </tr>
                                                             </thead>
                                                             <tbody>
@@ -1788,9 +1790,9 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                     const isFailed = markVal !== undefined && markVal !== null && typeof markVal !== "object" && Number(markVal) < (Number(subj.passMark) || 40);
                                                                     return (
                                                                         <tr key={i}>
-                                                                            <td className="p-3 border font-medium">{subjName}</td>
-                                                                            <td className="p-3 border text-center">{subj.maxMark || 100}</td>
-                                                                            <td className={`p-3 border text-center font-bold ${isFailed ? "text-red-600" : ""}`}>
+                                                                            <td className="p-3 border-r border-b font-medium">{subjName}</td>
+                                                                            <td className="p-3 border-r border-b text-center">{subj.maxMark || 100}</td>
+                                                                            <td className={`p-3 border-r border-b text-center font-bold ${isFailed ? "text-red-600" : ""}`}>
                                                                                 {typeof markVal === "object" ? "-" : (markVal ?? "-")}
                                                                             </td>
                                                                         </tr>
@@ -1848,19 +1850,19 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             {examReady && !showResult && activeStudents.length > 0 && (
                 activeRole !== "Teacher" || selectedSubjectIndex !== null ? (
                     <div className="space-y-3">
-                        <div className="overflow-x-auto rounded border" ref={printRef}>
-                            <table className="w-full text-sm">
-                                <thead className="bg-muted">
+                        <div className="overflow-auto max-h-[68dvh] md:max-h-[max(320px,calc(100dvh-19rem))] rounded border print:overflow-visible print:max-h-none" ref={printRef}>
+                            <table className="w-full text-sm border-separate border-spacing-0 [&_thead>tr:first-child>th:last-child]:border-r-0 [&_tbody>tr>td:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0 print:border-collapse">
+                                <thead className="sticky top-0 z-10 bg-muted print:static">
                                     <tr>
-                                        <th className="p-3 text-center border w-12" rowSpan={hasAnySubCols ? 2 : 1}>Sl No</th>
-                                        <th className="p-1 text-left border w-[50px]" rowSpan={hasAnySubCols ? 2 : 1}>Adm. No</th>
-                                        <th className="p-1 text-left border min-w-[80px]" rowSpan={hasAnySubCols ? 2 : 1}>Name</th>
+                                        <th className="p-3 text-center border-r border-b bg-muted w-12" rowSpan={hasAnySubCols ? 2 : 1}>Sl No</th>
+                                        <th className="p-1 text-left border-r border-b bg-muted w-[50px]" rowSpan={hasAnySubCols ? 2 : 1}>Adm. No</th>
+                                        <th className="p-1 text-left border-r border-b bg-muted min-w-[80px]" rowSpan={hasAnySubCols ? 2 : 1}>Name</th>
                                         {subjects.map((subj, i) => {
                                             if (activeRole === "Teacher" && selectedSubjectIndex !== null && selectedSubjectIndex !== i) return null;
                                             const scs = subj.subColumns || [];
                                             if (scs.length > 0) {
                                                 return (
-                                                    <th key={i} colSpan={scs.length + 1} className="p-1 text-center border">
+                                                    <th key={i} colSpan={scs.length + 1} className="p-1 text-center border-r border-b bg-muted">
                                                         <div className="flex flex-col items-center gap-1 group">
                                                             <div className="flex items-center gap-1.5">
                                                                 <span className="text-xs font-semibold truncate max-w-[120px]">{subj.name || `Sub ${i + 1}`}</span>
@@ -1876,7 +1878,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 );
                                             }
                                             return (
-                                                <th key={i} rowSpan={hasAnySubCols ? 2 : 1} className="p-1 text-center border w-auto">
+                                                <th key={i} rowSpan={hasAnySubCols ? 2 : 1} className="p-1 text-center border-r border-b bg-muted w-auto">
                                                     <div className="flex flex-col items-center gap-1 group">
                                                         <div className="flex items-center gap-1.5">
                                                             <span className="text-xs font-semibold truncate max-w-[80px]">{subj.name || `Sub ${i + 1}`}</span>
@@ -1893,17 +1895,17 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                             );
                                         })}
                                         {activeRole !== "Teacher" && (
-                                            <th className="p-2 border w-10" rowSpan={hasAnySubCols ? 2 : 1}>
+                                            <th className="p-2 border-r border-b bg-muted w-10" rowSpan={hasAnySubCols ? 2 : 1}>
                                                 <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openSubjectDialog()} title="Add subject column">
                                                     <Plus className="w-4 h-4 text-primary" />
                                                 </Button>
                                             </th>
                                         )}
-                                        <th className="p-3 text-center border bg-blue-50 dark:bg-blue-950 min-w-[60px]" rowSpan={hasAnySubCols ? 2 : 1}>Total</th>
-                                        <th className="p-3 text-center border bg-green-50 dark:bg-green-950 min-w-[60px]" rowSpan={hasAnySubCols ? 2 : 1}>%</th>
-                                        <th className="p-3 text-center border bg-yellow-50 dark:bg-yellow-950 min-w-[60px]" rowSpan={hasAnySubCols ? 2 : 1}>Rank</th>
+                                        <th className="p-3 text-center border-r border-b bg-blue-50 dark:bg-blue-950 min-w-[60px]" rowSpan={hasAnySubCols ? 2 : 1}>Total</th>
+                                        <th className="p-3 text-center border-r border-b bg-green-50 dark:bg-green-950 min-w-[60px]" rowSpan={hasAnySubCols ? 2 : 1}>%</th>
+                                        <th className="p-3 text-center border-r border-b bg-yellow-50 dark:bg-yellow-950 min-w-[60px]" rowSpan={hasAnySubCols ? 2 : 1}>Rank</th>
                                         <th
-                                            className={`p-3 text-center border bg-slate-50 dark:bg-slate-900 min-w-[70px] ${activeRole !== "Teacher" ? "cursor-pointer hover:bg-slate-100 transition-colors group" : ""}`}
+                                            className={`p-3 text-center border-r border-b bg-slate-50 dark:bg-slate-900 min-w-[70px] ${activeRole !== "Teacher" ? "cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors group" : ""}`}
                                             onClick={() => activeRole !== "Teacher" && setIsGradingDialogOpen(true)}
                                             title={activeRole !== "Teacher" ? "Click to change remark settings" : ""}
                                             rowSpan={hasAnySubCols ? 2 : 1}
@@ -1923,12 +1925,12 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     return (
                                                         <React.Fragment key={i}>
                                                             {scs.map((sc, j) => (
-                                                                <th key={`${i}-${j}`} className="p-1 text-center border text-xs font-semibold">
+                                                                <th key={`${i}-${j}`} className="p-1 text-center border-r border-b bg-muted text-xs font-semibold">
                                                                     <div>{sc.name}</div>
                                                                     <div className="text-[9px] text-muted-foreground">({sc.passMark}/{sc.maxMark})</div>
                                                                 </th>
                                                             ))}
-                                                            <th key={`${i}-sub`} className="p-1 text-center border text-xs font-semibold bg-blue-50/50 dark:bg-blue-950/50 min-w-[50px]">Total</th>
+                                                            <th key={`${i}-sub`} className="p-1 text-center border-r border-b text-xs font-semibold bg-blue-50 dark:bg-blue-950 min-w-[50px]">Total</th>
                                                         </React.Fragment>
                                                     );
                                                 }
@@ -1941,10 +1943,10 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                     {activeStudents.map((st, idx) => {
                                         const stat = stats.find(s => s.studentId === st._id);
                                         return (
-                                            <tr key={st._id} className="hover:bg-muted/30 border">
-                                                <td className="p-2 text-center text-muted-foreground border">{idx + 1}</td>
-                                                <td className="p-1 text-muted-foreground truncate max-w-[50px] border">{st._id}</td>
-                                                <td className="p-1 font-medium border">{st.name}</td>
+                                            <tr key={st._id} className="hover:bg-muted/30">
+                                                <td className="p-2 text-center text-muted-foreground border-r border-b">{idx + 1}</td>
+                                                <td className="p-1 text-muted-foreground truncate max-w-[50px] border-r border-b">{st._id}</td>
+                                                <td className="p-1 font-medium border-r border-b">{st.name}</td>
                                                 {subjects.map((subj, i) => {
                                                     if (activeRole === "Teacher" && selectedSubjectIndex !== null && selectedSubjectIndex !== i) return null;
                                                     const scs = subj.subColumns || [];
@@ -1957,11 +1959,11 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                     const val = (markObj && typeof markObj === "object") ? markObj[j] : undefined;
                                                                     const isFailed = val !== undefined && val !== "" && Number(val) < (Number(sc.passMark) || 0);
                                                                     return (
-                                                                        <td key={`${i}-${j}`} className="p-1 text-center border">
+                                                                        <td key={`${i}-${j}`} className="p-1 text-center border-r border-b">
                                                                             <Input
                                                                                 id={`mark-${idx}-${i}-${j}`}
                                                                                 type="number" min={0} max={sc.maxMark || 100}
-                                                                                className={`w-14 mx-auto text-center h-7 text-xs ${isFailed ? "text-red-600 font-bold" : ""}`}
+                                                                                className={`w-14 mx-auto text-center h-7 text-xs scroll-mt-24 ${isFailed ? "text-red-600 font-bold" : ""}`}
                                                                                 value={val ?? ""}
                                                                                 disabled={activeRole === "Teacher" && selectedExam?.isLocked}
                                                                                 onChange={e => handleMarkChange(st._id, i, e.target.value, j)}
@@ -1982,7 +1984,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                         </td>
                                                                     );
                                                                 })}
-                                                                <td className="p-2 text-center font-semibold text-blue-700 dark:text-blue-300 border bg-blue-50/30 dark:bg-blue-950/30">
+                                                                <td className="p-2 text-center font-semibold text-blue-700 dark:text-blue-300 border-r border-b bg-blue-50/30 dark:bg-blue-950/30">
                                                                     {subjTotal || "-"}
                                                                 </td>
                                                             </React.Fragment>
@@ -1992,11 +1994,11 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                         const val = marksData[st._id]?.[i];
                                                         const isFailed = val !== undefined && val !== "" && Number(val) < (Number(subj.passMark) || 0);
                                                         return (
-                                                            <td key={i} className="p-1 text-center border">
+                                                            <td key={i} className="p-1 text-center border-r border-b">
                                                                 <Input
                                                                     id={`mark-${idx}-${i}`}
                                                                     type="number" min={0} max={subj.maxMark || 100}
-                                                                    className={`w-14 mx-auto text-center h-7 text-xs ${isFailed ? "text-red-600 font-bold" : ""}`}
+                                                                    className={`w-14 mx-auto text-center h-7 text-xs scroll-mt-24 ${isFailed ? "text-red-600 font-bold" : ""}`}
                                                                     value={val ?? ""}
                                                                     disabled={activeRole === "Teacher" && selectedExam?.isLocked}
                                                                     onChange={e => handleMarkChange(st._id, i, e.target.value)}
@@ -2018,11 +2020,11 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                         );
                                                     })();
                                                 })}
-                                                {activeRole !== "Teacher" && <td className="border" />}
-                                                <td className="p-2 text-center font-semibold text-blue-700 dark:text-blue-300 border">{stat?.total ?? 0}</td>
-                                                <td className="p-2 text-center font-semibold text-green-700 dark:text-green-300 border">{stat?.percentage ?? 0}%</td>
-                                                <td className="p-2 text-center font-semibold text-yellow-700 dark:text-yellow-300 border">{stat?.rank ?? "-"}</td>
-                                                <td className={`p-2 text-center font-bold ${stat?.remark === "Pass" ? "text-green-600" : stat?.remark === "Fail" ? "text-red-600" : "text-blue-600"}`}>{stat?.remark ?? "-"}</td>
+                                                {activeRole !== "Teacher" && <td className="border-r border-b" />}
+                                                <td className="p-2 text-center font-semibold text-blue-700 dark:text-blue-300 border-r border-b">{stat?.total ?? 0}</td>
+                                                <td className="p-2 text-center font-semibold text-green-700 dark:text-green-300 border-r border-b">{stat?.percentage ?? 0}%</td>
+                                                <td className="p-2 text-center font-semibold text-yellow-700 dark:text-yellow-300 border-r border-b">{stat?.rank ?? "-"}</td>
+                                                <td className={`p-2 text-center font-bold border-r border-b ${stat?.remark === "Pass" ? "text-green-600" : stat?.remark === "Fail" ? "text-red-600" : "text-blue-600"}`}>{stat?.remark ?? "-"}</td>
                                             </tr>
                                         );
                                     })}
