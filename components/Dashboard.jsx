@@ -2818,21 +2818,24 @@ export default function Dashboard({
             <Card className="border-t-4 border-t-primary">
               <CardHeader className="flex flex-col md:flex-row md:items-center justify-between pb-2 gap-3">
                 <div className="space-y-1.5">
-                  <CardTitle className="flex items-center space-x-2">
-                    <Calendar className="h-5 w-5" />
-                    <span>Today's Schedule</span>
-                  </CardTitle>
-                  <CardDescription className="flex items-center gap-2 flex-wrap">
-                    <span>
-                      {dateYYYYMMDD === todayISTStr
-                        ? "View scheduled classes for Today"
-                        : `View scheduled classes for ${formatDateShort(dateYYYYMMDD)}`}
+                  <CardTitle className="flex items-center flex-wrap gap-2">
+                    <span className="inline-flex items-center gap-2">
+                      <Calendar className="h-5 w-5 shrink-0" />
+                      <span>Today&apos;s Schedule</span>
                     </span>
                     {activeScheduleName && (
-                      <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700 text-xs font-semibold">
+                      <Badge
+                        variant="outline"
+                        className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-700 text-xs font-semibold leading-normal tracking-normal"
+                      >
                         {activeScheduleName}
                       </Badge>
                     )}
+                  </CardTitle>
+                  <CardDescription>
+                    {dateYYYYMMDD === todayISTStr
+                      ? "View scheduled classes for Today"
+                      : `View scheduled classes for ${formatDateShort(dateYYYYMMDD)}`}
                   </CardDescription>
                 </div>
 
