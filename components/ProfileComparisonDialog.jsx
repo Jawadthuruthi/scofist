@@ -206,7 +206,7 @@ export default function ProfileComparisonDialog({ student, open, onClose, onActi
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent ref={popupRef} data-html2canvas-popup="true" className="rounded-2xl sm:rounded-2xl max-w-6xl max-h-[70vh] sm:max-h-[95vh] [&>button.absolute]:hidden grid grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-hidden p-0 gap-0">
+      <DialogContent ref={popupRef} data-html2canvas-popup="true" className="rounded-2xl sm:rounded-2xl max-w-3xl max-h-[70vh] sm:max-h-[95vh] [&>button.absolute]:hidden grid grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-hidden p-0 gap-0">
         <DialogHeader className="flex flex-row items-center gap-3 mx-0 px-5 py-4 border-b space-y-0 bg-muted/50 dark:bg-muted/20 sticky top-0 z-20 backdrop-blur-md">
           <button 
             type="button"
@@ -267,7 +267,17 @@ export default function ProfileComparisonDialog({ student, open, onClose, onActi
             {(oldData.studentSpecificField || newData.studentSpecificField) && (
               <>
                 <ComparisonRow label="Guardian" fieldPath="studentSpecificField.guardianName" oldVal={oldData.studentSpecificField?.guardianName || oldData.guardianName} newVal={newData.studentSpecificField?.guardianName ?? (oldData.studentSpecificField?.guardianName || oldData.guardianName)} />
-                <ComparisonRow label="Relationship" fieldPath="studentSpecificField.relationship" oldVal={oldData.studentSpecificField?.relationship || oldData.relationship} newVal={newData.studentSpecificField?.relationship ?? (oldData.studentSpecificField?.relationship || oldData.relationship)} />
+                <ComparisonRow
+                  label={
+                    <>
+                      <span className="sm:hidden">Relation</span>
+                      <span className="hidden sm:inline">Relationship</span>
+                    </>
+                  }
+                  fieldPath="studentSpecificField.relationship"
+                  oldVal={oldData.studentSpecificField?.relationship || oldData.relationship}
+                  newVal={newData.studentSpecificField?.relationship ?? (oldData.studentSpecificField?.relationship || oldData.relationship)}
+                />
                 <ComparisonRow label="G. Contact" fieldPath="studentSpecificField.guardianContactNumber" oldVal={oldData.studentSpecificField?.guardianContactNumber || oldData.guardianContactNumber} newVal={newData.studentSpecificField?.guardianContactNumber ?? (oldData.studentSpecificField?.guardianContactNumber || oldData.guardianContactNumber)} />
                 <ComparisonRow label="G. Alt. Contact" fieldPath="studentSpecificField.guardianAlternativeNumber" oldVal={oldData.studentSpecificField?.guardianAlternativeNumber || oldData.guardianAlternativeNumber} newVal={newData.studentSpecificField?.guardianAlternativeNumber ?? (oldData.studentSpecificField?.guardianAlternativeNumber || oldData.guardianAlternativeNumber)} />
               </>
