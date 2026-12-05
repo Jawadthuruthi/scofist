@@ -197,6 +197,32 @@
   }
 }
 
+/* Screen-only locked-viewport mode for pages whose inner container (e.g. a data table) owns scrolling */
+@media screen {
+  .dashboard-shell:has([data-fixed-viewport="true"]) {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .dashboard-main:has([data-fixed-viewport="true"]) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .dashboard-main:has([data-fixed-viewport="true"]) > .dashboard-main-spacer {
+    display: none;
+  }
+}
+
+@media screen and (min-width: 1024px) {
+  .dashboard-main:has([data-fixed-viewport="true"]) {
+    padding-bottom: 1.5rem;
+  }
+}
+
 /* Print Optimization */
 @media print {
   .no-print {

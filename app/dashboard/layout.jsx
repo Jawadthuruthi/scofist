@@ -71,13 +71,13 @@ export default async function Layout({ children }) {
       disableTransitionOnChange
     >
       <SidebarProvider defaultOpen={false}>
-        <div className="flex h-screen print:h-auto overflow-hidden print:overflow-visible min-w-full max-w-full">
+        <div className="dashboard-shell flex h-screen print:h-auto overflow-hidden print:overflow-visible min-w-full max-w-full">
           <AppSidebar roles={user?.roles} activeRole={currentActiveRole} user={user} settingsData={settingsData} initialActiveYear={initialActiveYear} />
-          <div className="flex flex-col flex-1 min-w-0 print:block">
+          <div className="flex flex-col flex-1 min-w-0 min-h-0 print:block">
             <Topbar user={user} festival={activeFestival} activeRole={currentActiveRole} settingsData={settingsData} needsProfileCacheSync={needsProfileCacheSync} />
-            <main className="flex-1 px-4 lg:p-6 mt-14 print:mt-0 overflow-auto print:overflow-visible container print:block print:p-0">
+            <main className="dashboard-main flex-1 min-h-0 px-4 lg:p-6 mt-14 print:mt-0 overflow-auto print:overflow-visible container print:block print:p-0">
               {children}
-              <div className="h-20 lg:h-16 no-print"></div>
+              <div className="h-20 lg:h-16 no-print dashboard-main-spacer"></div>
             </main>
             {currentActiveRole === "Teacher" ? <TeacherBottomBar user={user} activeRole={currentActiveRole} /> : null}
             {currentActiveRole === "Librarian" ? <LibrarianBottomBar user={user} activeRole={currentActiveRole} /> : null}

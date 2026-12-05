@@ -155,6 +155,7 @@ const DataTableComponent = ({
   extraSearchFields = DEFAULT_ARRAY,
   activeRole = "",
   inlineFiltersOnDesktop = false,
+  fillHeight = false,
 }) => {
   const isApiFiltering = filterType === "api";
   const [sorting, setSorting] = useState(defaultSorting);
@@ -1337,10 +1338,19 @@ const DataTableComponent = ({
   );
 
   return (
-    <div className={cn("space-y-4", isMobile && "space-y-2")}>
+    <div
+      className={cn(
+        fillHeight
+          ? cn(
+              "flex-1 min-h-0 flex flex-col print:block print:h-auto print:space-y-4",
+              isMobile ? "gap-2" : "gap-4"
+            )
+          : cn("space-y-4", isMobile && "space-y-2")
+      )}
+    >
       {/* ── Mobile Split Layout ── */}
       {isMobile ? (
-        <div className="space-y-2">
+        <div className={cn("space-y-2", fillHeight && "shrink-0")}>
           {/* Row 1: Custom Toolbar (Search/Scan) or Default Search */}
           <div className="w-full">
             {additionalProps?.customToolbar ? (
@@ -1525,7 +1535,7 @@ const DataTableComponent = ({
         </div>
       ) : (
         /* ── Desktop Layout ── */
-        <div className="flex flex-col gap-4">
+        <div className={cn("flex flex-col gap-4", fillHeight && "shrink-0")}>
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="mr-auto flex-1 min-w-0 flex items-center flex-wrap gap-2">
               {additionalProps?.customToolbar && (
@@ -1648,10 +1658,18 @@ const DataTableComponent = ({
       )}
       <div
         ref={tableRef}
-        className="rounded-md border overflow-auto shadow-sm table-print relative "
-        style={{
-          maxHeight: (isMobile || tableHeight === "auto") ? "none" : tableHeight,
-        }}
+        className={cn(
+          "rounded-md border overflow-auto shadow-sm table-print relative",
+          fillHeight && "flex-initial min-h-0 print:flex-none"
+        )}
+        style={
+          fillHeight
+            ? undefined
+            : {
+                maxHeight:
+                  isMobile || tableHeight === "auto" ? "none" : tableHeight,
+              }
+        }
       >
         <PrintHeader
           apiKey={apiKey}
@@ -1864,7 +1882,7 @@ const DataTableComponent = ({
           </div>
         )}
       </div>
-      <div className="w-full flex justify-between items-center">
+      <div className={cn("w-full flex justify-between items-center", fillHeight && "shrink-0")}>
         <div className="text-sm text-muted-foreground">
           Showing {displayedItemsCount} items{totalItemsText}
           {process.env.NODE_ENV === "development" && (

@@ -52,23 +52,23 @@ export default function LeaveHistory({ classes, students, apiKey, role, teacherC
             accessorKey: "serialNo",
             header: "Sl.No",
             type: ["serialNo"],
-            width: 60,
-            maxWidth: 60,
-            minWidth: 60,
+            meta: { className: "tight-column !pr-1" },
         },
         {
             accessorKey: "studentId",
-            header: "Student ID",
-            width: 100,
-            maxWidth: 120,
-            minWidth: 80,
+            header: "ID",
+            meta: { className: "tight-column !px-1" },
         },
-        { accessorKey: "studentName", header: "Student Name" },
+        {
+            accessorKey: "studentName",
+            header: "Student Name",
+            meta: { className: "pl-1" },
+        },
         { accessorKey: "className", header: "Class" },
-        { accessorKey: "dateOfLeave", header: "Date of Leave", type: ["date"] },
+        { accessorKey: "dateOfLeave", header: "Date of Leave", type: ["date", "withDay"], minWidth: 115 },
         { accessorKey: "leaveReason", header: "Leave Reason" },
-        { accessorKey: "dateOfArrival", header: "Exp. Arrival", type: ["date"] },
-        { accessorKey: "arrivedDate", header: "Actual Arrival", type: ["date"] },
+        { accessorKey: "dateOfArrival", header: "Exp. Arrival", type: ["date", "withDay"], minWidth: 115 },
+        { accessorKey: "arrivedDate", header: "Actual Arrival", type: ["date", "withDay"], minWidth: 115 },
         { accessorKey: "lateReason", header: "Late Reason" },
         {
             accessorKey: "remark",
@@ -88,22 +88,6 @@ export default function LeaveHistory({ classes, students, apiKey, role, teacherC
                 return <Badge variant={variants[remark] || "outline"}>{remark}</Badge>;
             }
         },
-        {
-            accessorKey: "status",
-            header: "Status",
-            cell: ({ row }) => {
-                const { arrivedDate, dateOfArrival } = row.original;
-                if (arrivedDate) {
-                    return <Badge variant="outline" className="text-green-600 border-green-200 bg-green-50">Returned</Badge>;
-                }
-                const isOverdue = new Date() > new Date(dateOfArrival);
-                if (isOverdue) {
-                    return <Badge variant="destructive">Overdue</Badge>;
-                }
-                return <Badge variant="secondary">Pending</Badge>;
-            }
-
-        }
     ];
 
     const filterConfig = [
@@ -228,8 +212,15 @@ export default function LeaveHistory({ classes, students, apiKey, role, teacherC
     ];
 
     return (
-        <>
-            <Header title="LEAVE HISTORY" subTitle={isTeacherLocked && lockedClass ? `Leave Records — ${lockedClass.name}` : "View and Manage All Leave Records"} />
+        <div
+            data-fixed-viewport="true"
+            className="flex-1 min-h-0 flex flex-col print:block print:h-auto"
+        >
+            <Header
+                title="LEAVE HISTORY"
+                subTitle={isTeacherLocked && lockedClass ? `Leave Records — ${lockedClass.name}` : "View and Manage All Leave Records"}
+                className="shrink-0"
+            />
             <DataTableComponent
                 resource="leave-records"
                 columnsConfig={columnsConfig}
@@ -243,7 +234,7 @@ export default function LeaveHistory({ classes, students, apiKey, role, teacherC
                 printTitle="Leave Records"
                 limit={2000}
                 enableDefaultSort={false}
-                tableHeight="auto"
+                fillHeight={true}
                 createButtonClass="bg-blue-600 text-white hover:bg-blue-700 border-none"
                 createButtonText="Add Record"
                 enableSearch={true}
@@ -251,6 +242,6 @@ export default function LeaveHistory({ classes, students, apiKey, role, teacherC
                 desktopSearchPlaceholder="Search student by name or ID..."
                 apiFilters={apiFilters}
             />
-        </>
+        </div>
     );
 }

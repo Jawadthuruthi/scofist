@@ -291,14 +291,41 @@ const useTableColumns = (columnConfig, onCellClick) => {
         }
 
         if (!val) return <span className="text-muted-foreground">-</span>;
-        const value = new Date(val);
-        
+        const value =
+          typeof val === "string" && /^\d{4}-\d{2}-\d{2}$/.test(val)
+            ? (() => {
+                const [y, m, d] = val.split("-").map(Number);
+                return new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+              })()
+            : new Date(val);
+
+        if (isNaN(value.getTime())) return <span className="text-muted-foreground">-</span>;
+
         if (col.type?.includes("longDate")) {
           const dayOfMonth = value.getDate();
           const monthName = value.toLocaleString("en-US", { month: "long" });
           const year = value.getFullYear();
           const dayOfWeek = value.toLocaleString("en-US", { weekday: "long" });
           return <div className="min-w-[180px]">{`${dayOfMonth} ${monthName} ${year}, ${dayOfWeek}`}</div>;
+        }
+
+        if (col.type?.includes("withDay")) {
+          const date = value.toLocaleDateString("en-US", {
+            timeZone: "Asia/Kolkata",
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+          });
+          const day = value.toLocaleDateString("en-US", {
+            timeZone: "Asia/Kolkata",
+            weekday: "long",
+          });
+          return (
+            <div className="flex flex-col leading-tight">
+              <span>{date}</span>
+              <span className="text-xs text-muted-foreground">{day}</span>
+            </div>
+          );
         }
 
         const date = value.toLocaleDateString("en-US", {
