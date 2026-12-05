@@ -1,7 +1,7 @@
 # Constraints
 
-Last reviewed: 2026-11-22 by @system
-Environment: Vercel Hobby (Free Tier) & MongoDB Atlas M0 (Free Tier)
+Last reviewed: 2026-12-05 by @user
+Environment: Railway Hobby Plan ($5/mo, $7–$8 hard cap, Singapore) & MongoDB Atlas M0 (Free Tier)
 
 ## Floor (always enforced, blocks on violation)
 
@@ -15,23 +15,21 @@ Environment: Vercel Hobby (Free Tier) & MongoDB Atlas M0 (Free Tier)
 
 | Dimension | Rule | Checked by | Runs at |
 |-----------|------|-----------|---------|
-| Floor integrity | Zero floor violations | `node scripts/floor-guard.mjs` | every edit |
-| Code quality | Zero lint errors | `npm.cmd run lint` | task end |
-| Vercel execution timeout | Function duration ≤ 10s budget | static review / route audit | review |
-| Vercel payload limit | Request/Response payload ≤ 4.5MB | payload validation | review |
-| Vercel Active CPU budget | Monthly ceiling ≤ 4.0 hours (no in-memory PDF/heavy rasterization in serverless) | route audit | review |
-| MongoDB Atlas connections | Singleton connection, maxPoolSize ≤ 5, bufferCommands = false | `@/lib/db.js` check | review |
-| Mongoose read optimization | 100% read-only queries must use `.lean()` and pagination `limit` | static check | task end |
+| Floor integrity | Zero floor violations (`< 5s`) | `node scripts/floor-guard.mjs` | every edit |
+| Code quality | Zero lint errors (`≤ 90s` budget) | `npm.cmd run lint` | task end |
+| MongoDB Atlas connections | Singleton connection, `maxPoolSize` ≤ 10, `maxIdleTimeMS` ≥ 60000, `bufferCommands` = false | `@/lib/db.js` check | review |
+| Mongoose read optimization | 100% read-only queries must use `.lean()` and pagination `limit` ≤ 100 | static check | task end |
+| Railway CPU/cost discipline | Zero new `setInterval` or `refetchInterval` polling loops in UI components | static check | review |
 
-> **Enforcement Policy:** Block immediately on the Floor. For performance budgets and external metrics, warn during the initial 2-week transition period, then hard-block. Max check duration budget is 90 seconds.
+> **Enforcement Policy:** Block immediately on the Floor (`floor-guard.mjs`), ESLint, and Railway/Atlas M0 rules. Warn on `npm audit` high/critical findings during the 2-week transition (until 2026-12-19), then hard-block. Task-end check budget is ≤ 90 seconds.
 
 ## Measured, not yet enforced (Ratchets)
 
-| Metric | Today | Direction |
-|--------|-------|-----------|
-| Dependency vulnerabilities (high/critical) | 0 | must not grow |
-| Middleware matcher coverage | Explicit asset exclusion | must not fall |
-| Route handler response time (p95) | ≤ 1500 ms | must not grow |
+| Metric | Today (2026-12-05) | Direction | Checked by |
+|--------|--------------------|-----------|------------|
+| Dependency vulnerabilities (high/critical) | 10 high, 1 critical | must not grow (warn until 2026-12-19, then block) | `npm.cmd audit --audit-level=high` |
+| Middleware matcher coverage | Explicit asset exclusion | must not fall | `middleware.js` review |
+| Route handler response time (p95) | ≤ 1500 ms | must not grow | runtime monitoring |
 
 ## Exceptions
 

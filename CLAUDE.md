@@ -2,8 +2,8 @@
 # Project: Scofist Education Management System
 
 ## Infrastructure Constraints (Strict)
-- **Vercel Free Tier:** 10s maximum function timeout, 4.5MB payload limit, max 2 cron jobs.
-- **MongoDB Free Tier (Atlas M0):** 512MB storage cap, low connection limit. Mandatory singleton connection via `@/lib/db.js` (`bufferCommands: false`, `maxPoolSize: 5`).
+- **Railway Hobby Plan ($5/mo, Singapore):** Persistent Node.js server (`next start`). Keep CPU usage low (zero background `setInterval`/`refetchInterval` polling) and never persist uploaded files to the container filesystem.
+- **MongoDB Free Tier (Atlas M0):** 512MB storage cap, low connection limit. Mandatory singleton connection via `@/lib/db.js` (`bufferCommands: false`, `maxPoolSize: 10`, `maxIdleTimeMS: 60000`).
 - **Memory & Bandwidth Discipline:** Always use `.lean()`, field projection, and pagination (`limit`) on MongoDB queries to avoid OOM and serverless timeouts.
 
 ## Commands
