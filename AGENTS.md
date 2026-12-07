@@ -7,15 +7,15 @@ Scofist is a comprehensive multi-role Education Management System (EMS) managing
 
 ## Target Environment & Infrastructure Constraints
 
-### 1. Vercel (Hobby / Free Tier)
-- **Function Execution Timeout:** 10 seconds default max execution time. Any API route or cron task taking >10s will terminate with 504 Gateway Timeout. Keep database queries fast and indexed.
-- **Payload Limits:** Maximum 4.5MB serverless request and response body size. Heavy media/files must be streamed directly to Cloudinary, never processed in-memory or buffered through serverless functions.
-- **Cron Jobs Limit:** Maximum 2 cron jobs defined in `vercel.json` (currently allocated for absent-teacher marking and missing attendance). Cron routes must be secured using `Authorization: Bearer <CRON_SECRET>` headers.
-- **Stateless Environment:** Ephemeral filesystem (`/tmp` only, wiped across cold starts). Never persist uploaded assets or local state to the server filesystem.
+### 1. Railway (Hobby Plan — Singapore)
+- **Runtime:** Persistent Node.js container (`next start` on `$PORT`, default `8080` on Railway). No 10-second serverless timeout or 4.5MB serverless body cap, but keep routes fast and avoid buffering large media in memory.
+- **Cost & CPU Discipline:** Usage-based above the $5/mo credit (hard cap $7–$8/mo). Avoid background `setInterval` / `refetchInterval` polling loops so CPU stays low.
+- **Media & Files:** Heavy media/files must still be streamed/uploaded directly to Cloudinary or Cloudflare R2, never persisted to the container filesystem (ephemeral across deploys).
+- **Cron Jobs:** Triggered via external HTTP scheduler (`cron-job.org`) calling `/api/teacherAttendances/mark-teacher-absent` and `/api/cron/missing-attendance` with `Authorization: Bearer <CRON_SECRET>`.
 
 ### 2. MongoDB Atlas (M0 / Free Tier)
 - **Connection Cap:** Atlas M0 has limited concurrent connections (typically 100-500, shared tier). Uncontrolled connection creation will exhaust the pool immediately.
-- **Connection Caching:** Always use `@/lib/db.js` (`connectToDB`) which implements global singleton promise caching (`bufferCommands: false`, `maxPoolSize: 5`, `maxIdleTimeMS: 10000`). Never instantiate separate `mongoose.connect()` calls.
+- **Connection Caching:** Always use `@/lib/db.js` (`connectToDB`) which implements global singleton promise caching (`bufferCommands: false`, `maxPoolSize: 10`, `maxIdleTimeMS: 60000`). Never instantiate separate `mongoose.connect()` calls.
 - **Compute & RAM Budget:** Shared CPU, 512MB total storage. 
   - Always use `.lean()` for read-only queries to prevent Mongoose document hydration memory overhead.
   - Always apply `.select()` or field projections (`projections`) to return only necessary fields.
