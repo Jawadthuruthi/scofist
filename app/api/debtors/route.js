@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import connectToDB from "@/lib/db";
 import Debtor from "@/models/Debtor";
 import DebtCategory from "@/models/DebtCategory";
+import "@/models/User";
 
 export const dynamic = "force-dynamic";
 

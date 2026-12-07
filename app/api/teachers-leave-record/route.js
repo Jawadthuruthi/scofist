@@ -1,6 +1,8 @@
 import { apiResponse } from "@/lib/apiResponse";
 import connectToDB from "@/lib/db";
 import TeachersLeaveRecord from "@/models/TeachersLeaveRecord";
+import "@/models/User";
+import "@/models/Class";
 import { NextResponse } from "next/server";
 
 export async function GET(req) {

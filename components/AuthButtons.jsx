@@ -18,12 +18,15 @@ export default function AuthButtons({ variant = "hero", className = "" }) {
 
   useEffect(() => {
     try {
-      const token = document.cookie
+      const hasSession = document.cookie
         .split("; ")
-        .find((row) => row.startsWith("auth-token="))
-        ?.split("=")[1];
+        .some(
+          (row) =>
+            (row.startsWith("scofist-session=") && row.split("=")[1] === "1") ||
+            (row.startsWith("active-role=") && Boolean(row.split("=")[1]))
+        );
 
-      setIsAuthenticated(Boolean(token));
+      setIsAuthenticated(hasSession);
     } catch {
       setIsAuthenticated(false);
     }
@@ -57,20 +60,30 @@ export default function AuthButtons({ variant = "hero", className = "" }) {
       />
 
       {/* Secondary Hero CTA: Architectural Frosted Glass */}
-      <Link
-        href={isAuthenticated ? "/dashboard" : "/login"}
-        className="group relative w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-full bg-[#1a2217] dark:bg-[#f7f5ee] hover:bg-black dark:hover:bg-white border border-[#2a3a28] dark:border-transparent text-white dark:text-[#07160d] font-medium text-sm tracking-normal transition-all duration-300 shadow-[0_4px_16px_rgba(26,34,23,0.15)] dark:shadow-[0_4px_20px_rgba(247,245,238,0.12)] hover:shadow-[0_6px_24px_rgba(26,34,23,0.25)] dark:hover:shadow-[0_6px_28px_rgba(247,245,238,0.22)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-        aria-label={isAuthenticated ? "Open student & faculty dashboard" : "Log in to student and faculty portal"}
-      >
-        <span className="flex items-center gap-2">
-          {isAuthenticated ? (
+      {isAuthenticated ? (
+        <a
+          href="/dashboard"
+          className="group relative w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-full bg-[#1a2217] dark:bg-[#f7f5ee] hover:bg-black dark:hover:bg-white border border-[#2a3a28] dark:border-transparent text-white dark:text-[#07160d] font-medium text-sm tracking-normal transition-all duration-300 shadow-[0_4px_16px_rgba(26,34,23,0.15)] dark:shadow-[0_4px_20px_rgba(247,245,238,0.12)] hover:shadow-[0_6px_24px_rgba(26,34,23,0.25)] dark:hover:shadow-[0_6px_28px_rgba(247,245,238,0.22)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+          aria-label="Open student & faculty dashboard"
+        >
+          <span className="flex items-center gap-2">
             <LayoutDashboard className="w-4 h-4 text-emerald-400 dark:text-[#07160d]" strokeWidth={1.5} />
-          ) : (
+            <span>Open Dashboard</span>
+          </span>
+        </a>
+      ) : (
+        <Link
+          href="/login"
+          prefetch={false}
+          className="group relative w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-full bg-[#1a2217] dark:bg-[#f7f5ee] hover:bg-black dark:hover:bg-white border border-[#2a3a28] dark:border-transparent text-white dark:text-[#07160d] font-medium text-sm tracking-normal transition-all duration-300 shadow-[0_4px_16px_rgba(26,34,23,0.15)] dark:shadow-[0_4px_20px_rgba(247,245,238,0.12)] hover:shadow-[0_6px_24px_rgba(26,34,23,0.25)] dark:hover:shadow-[0_6px_28px_rgba(247,245,238,0.22)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+          aria-label="Log in to student and faculty portal"
+        >
+          <span className="flex items-center gap-2">
             <LogIn className="w-4 h-4 text-emerald-400 dark:text-[#07160d] group-hover:text-emerald-300 dark:group-hover:text-black transition-colors" strokeWidth={1.5} />
-          )}
-          <span>{isAuthenticated ? "Open Dashboard" : "Student & Staff Portal"}</span>
-        </span>
-      </Link>
+            <span>Student & Staff Portal</span>
+          </span>
+        </Link>
+      )}
     </nav>
   );
 }

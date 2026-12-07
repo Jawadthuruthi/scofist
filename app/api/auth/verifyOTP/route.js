@@ -98,6 +98,13 @@ export async function POST(req) {
       path: "/",
     });
 
+    response.cookies.set("scofist-session", "1", {
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 60 * 60 * 24 * 365,
+      sameSite: "lax",
+      path: "/",
+    });
+
     // Clear stale session cookies from a previous login (different role).
     // The middleware will re-compute and set the correct active-role on the
     // first authenticated request, preventing false 404s for role changes.

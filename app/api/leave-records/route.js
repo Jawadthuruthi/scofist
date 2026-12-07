@@ -4,6 +4,7 @@ import LeaveRecord from "@/models/LeaveRecord";
 import StudentAttendance from "@/models/StudentAttendance";
 import TimeTable from "@/models/TimeTable";
 import User from "@/models/User";
+import "@/models/Class";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 

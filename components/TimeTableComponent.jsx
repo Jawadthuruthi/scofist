@@ -676,10 +676,10 @@ const BulkLeaveReasonDialog = ({ open, onOpenChange, mode, label, slots, apiKey,
 };
 
 const TimeTableComponent = ({
-
   apiKey,
   teacherId,
   hidePrintButton = false,
+  timeTable: initialTimeTable = [],
   periods = [],
   attendances = [],
   classes = [],
@@ -780,15 +780,30 @@ const TimeTableComponent = ({
     return map;
   }, [attendances]);
 
+  const hasInitialTimeTable =
+    !teacherId && Array.isArray(initialTimeTable) && initialTimeTable.length > 0;
   const { useFetchItems } = useCrud("timeTables", apiKey);
-  const fetchTimeTableQuery = useFetchItems(0, 0, {
-    day: teacherId ? null : currentDay,
-    teacherId: teacherId ? teacherId : null,
-  });
+  const fetchTimeTableQuery = useFetchItems(
+    0,
+    0,
+    {
+      day: teacherId ? null : currentDay,
+      teacherId: teacherId ? teacherId : null,
+    },
+    hasInitialTimeTable
+      ? {
+          initialData: { timeTables: initialTimeTable },
+          initialDataUpdatedAt: 0,
+        }
+      : {}
+  );
 
   const timeTable = useMemo(() => {
-    return fetchTimeTableQuery.data?.timeTables || [];
-  }, [fetchTimeTableQuery.data]);
+    if (fetchTimeTableQuery.data?.timeTables) {
+      return fetchTimeTableQuery.data.timeTables;
+    }
+    return !teacherId && Array.isArray(initialTimeTable) ? initialTimeTable : [];
+  }, [fetchTimeTableQuery.data, initialTimeTable, teacherId]);
 
   const router = useRouter();
 
@@ -999,6 +1014,30 @@ const TimeTableComponent = ({
     contentRef: timeTableRef,
     documentTitle: "Time Table",
   });
+
+  if (!isPastDate && fetchTimeTableQuery.isLoading && timeTable.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-12 text-muted-foreground gap-2">
+        <Loader className="h-5 w-5 animate-spin" />
+        <p className="text-sm">Loading schedule...</p>
+      </div>
+    );
+  }
+
+  if (!isPastDate && fetchTimeTableQuery.isError && timeTable.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-10 text-muted-foreground gap-3">
+        <p className="text-sm">Unable to load schedule right now.</p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => fetchTimeTableQuery.refetch()}
+        >
+          Retry
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div>

@@ -95,8 +95,13 @@ export async function POST(req, res) {
       }
     } else {
       // Merge custom roles into existing user object
+      const baseRoles = Array.isArray(user.roles)
+        ? user.roles
+        : typeof user.roles === "string" && user.roles.trim()
+          ? [user.roles.trim()]
+          : [];
       const allRoles = new Set([
-        ...(user.roles || []),
+        ...baseRoles,
         ...customRoleNames,
       ]);
       user.roles = Array.from(allRoles);

@@ -2,6 +2,8 @@ import { apiResponse } from "@/lib/apiResponse";
 import connectToDB from "@/lib/db";
 import Class from "@/models/Class";
 import User from "@/models/User";
+import "@/models/Batch";
+import "@/models/Subject";
 import { NextResponse } from "next/server";
 import { sortClasses } from "@/lib/utils";
 

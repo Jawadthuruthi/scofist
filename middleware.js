@@ -601,6 +601,8 @@ const PUBLIC_GET_ROUTES = new Set([
   "/api/gallery",
   "/api/rank-achievers",
   "/api/download-file",
+  "/api/app-icon",
+  "/api/applications/classes",
 ]);
 
 export async function middleware(req) {
@@ -631,13 +633,18 @@ async function handleLoginPageRequest(req) {
   try {
     // Verify JWT token to check if it's valid
     const { payload } = await jwtVerify(token, SECRET_KEY);
-    const effectiveUserId = payload.userId || payload.email;
+    const effectiveUserId = payload.userId || payload._id || payload.email;
+    if (!effectiveUserId) {
+      return NextResponse.next();
+    }
 
     // Resolve user from profile-cache cookie (DB-synced roles), then signed JWT payload, then LRU fallback
     const user = await resolveUserFromRequest(req, payload, effectiveUserId);
 
-    const userRoles = user?.roles || payload.roles || [];
-    const isTeacher = userRoles.includes("Teacher") || activeRole === "Teacher";
+    const resolvedRoles = normalizeRoles(user?.roles);
+    const userRoles = resolvedRoles.length > 0 ? resolvedRoles : normalizeRoles(payload.roles);
+    const validActiveRole = activeRole && userRoles.includes(activeRole) ? activeRole : null;
+    const isTeacher = userRoles.includes("Teacher");
 
     const redirectParam = req.nextUrl.searchParams.get("redirect");
     let destinationUrl;
@@ -646,39 +653,46 @@ async function handleLoginPageRequest(req) {
     // ✅ FIX #5: Strict regex — only allow safe internal paths (no protocol-relative URLs)
     const SAFE_REDIRECT_PATTERN = /^\/[a-zA-Z0-9\-/_?=&]*$/;
     if (redirectParam && SAFE_REDIRECT_PATTERN.test(redirectParam)) {
-      destinationUrl = redirectParam;
-      if (redirectParam.startsWith("/dashboard/my-periods") && isTeacher) {
-        targetActiveRole = "Teacher";
-      } else {
-        targetActiveRole = activeRole || (isTeacher ? "Teacher" : userRoles[0]);
+      const redirectPath = redirectParam.split("?")[0];
+      const allowedRoleForRedirect =
+        validActiveRole && isUserAllowed(validActiveRole, redirectPath)
+          ? validActiveRole
+          : userRoles.find((r) => isUserAllowed(r, redirectPath));
+      if (allowedRoleForRedirect) {
+        destinationUrl = redirectParam;
+        targetActiveRole = allowedRoleForRedirect;
       }
-    } else if (isTeacher) {
-      destinationUrl = "/dashboard/my-periods";
-      targetActiveRole = "Teacher";
-    } else if (activeRole === "Judge" || userRoles.includes("Judge")) {
-      destinationUrl = "/judge-portal";
-      targetActiveRole = "Judge";
-    } else if (activeRole === "Librarian" || userRoles.includes("Librarian")) {
-      destinationUrl = "/library-dashboard";
-      targetActiveRole = "Librarian";
-    } else if (activeRole === "Gate Keeper" || userRoles.includes("Gate Keeper")) {
-      destinationUrl = "/dashboard/gate-pass";
-      targetActiveRole = "Gate Keeper";
-    } else if (activeRole === "Org Admin" || userRoles.includes("Org Admin")) {
-      destinationUrl = "/dashboard/accounts";
-      targetActiveRole = "Org Admin";
-    } else if (activeRole === "Literary Leader" || userRoles.includes("Literary Leader")) {
-      destinationUrl = "/dashboard/literary-attendance";
-      targetActiveRole = "Literary Leader";
-    } else if (activeRole === "Program Committee" || userRoles.includes("Program Committee")) {
-      destinationUrl = "/dashboard/results";
-      targetActiveRole = "Program Committee";
-    } else if (activeRole === "Program Leader" || userRoles.includes("Program Leader")) {
-      destinationUrl = "/dashboard/program-registration";
-      targetActiveRole = "Program Leader";
-    } else {
-      destinationUrl = "/dashboard";
-      targetActiveRole = activeRole || userRoles[0] || "College Admin";
+    }
+
+    if (!destinationUrl) {
+      if (isTeacher) {
+        destinationUrl = "/dashboard/my-periods";
+        targetActiveRole = "Teacher";
+      } else if (validActiveRole === "Judge" || userRoles.includes("Judge")) {
+        destinationUrl = "/judge-portal";
+        targetActiveRole = "Judge";
+      } else if (validActiveRole === "Librarian" || userRoles.includes("Librarian")) {
+        destinationUrl = "/library-dashboard";
+        targetActiveRole = "Librarian";
+      } else if (validActiveRole === "Gate Keeper" || userRoles.includes("Gate Keeper")) {
+        destinationUrl = "/dashboard/gate-pass";
+        targetActiveRole = "Gate Keeper";
+      } else if (validActiveRole === "Org Admin" || userRoles.includes("Org Admin")) {
+        destinationUrl = "/dashboard/accounts";
+        targetActiveRole = "Org Admin";
+      } else if (validActiveRole === "Literary Leader" || userRoles.includes("Literary Leader")) {
+        destinationUrl = "/dashboard/literary-attendance";
+        targetActiveRole = "Literary Leader";
+      } else if (validActiveRole === "Program Committee" || userRoles.includes("Program Committee")) {
+        destinationUrl = "/dashboard/results";
+        targetActiveRole = "Program Committee";
+      } else if (validActiveRole === "Program Leader" || userRoles.includes("Program Leader")) {
+        destinationUrl = "/dashboard/program-registration";
+        targetActiveRole = "Program Leader";
+      } else {
+        destinationUrl = "/dashboard";
+        targetActiveRole = validActiveRole || userRoles[0] || "College Admin";
+      }
     }
 
     const res = NextResponse.redirect(new URL(destinationUrl, req.url));
@@ -687,9 +701,17 @@ async function handleLoginPageRequest(req) {
       res.cookies.set("active-role", targetActiveRole, {
         path: "/",
         sameSite: "lax",
+        maxAge: 60 * 60 * 24 * 30,
         secure: process.env.NODE_ENV === "production",
       });
     }
+
+    res.cookies.set("scofist-session", "1", {
+      path: "/",
+      sameSite: "lax",
+      maxAge: 60 * 60 * 24 * 365,
+      secure: process.env.NODE_ENV === "production",
+    });
 
     // Refresh auth-token to sameSite: 'lax' to upgrade any older strict cookies
     res.cookies.set("auth-token", token, {
@@ -755,20 +777,21 @@ async function handleApiRequest(req) {
   if (authToken) {
     try {
       const { payload } = await jwtVerify(authToken, SECRET_KEY);
-      const effectiveUserId = payload.userId || payload.email;
+      const effectiveUserId = payload.userId || payload._id || payload.email;
 
       const resolvedUser = await resolveUserFromRequest(req, payload, effectiveUserId);
       const clientActiveRole = req.headers.get("active-role") || req.cookies.get("active-role")?.value;
 
       // Determine user roles from resolved profile/token; fallback to clientActiveRole only if empty
-      const userRoles = Array.isArray(resolvedUser?.roles) && resolvedUser.roles.length > 0
-        ? resolvedUser.roles
+      const resolvedRolesList = normalizeRoles(resolvedUser?.roles);
+      const userRoles = resolvedRolesList.length > 0
+        ? resolvedRolesList
         : (clientActiveRole ? [clientActiveRole] : ["User"]);
 
       const user = {
         ...(resolvedUser || {}),
-        _id: resolvedUser?._id || payload.userId,
-        userId: resolvedUser?._id || payload.userId,
+        _id: resolvedUser?._id || payload.userId || payload._id,
+        userId: resolvedUser?._id || payload.userId || payload._id,
         roles: userRoles,
         name: resolvedUser?.name || payload.name || "User",
         profilePic: resolvedUser?.profilePic || payload.profilePic,
@@ -884,7 +907,7 @@ async function handleAuthRequest(req) {
   }
 
   const { payload } = decoded;
-  const effectiveUserId = payload.userId || payload.email;
+  const effectiveUserId = payload.userId || payload._id || payload.email;
 
   if (!effectiveUserId) {
     return redirectToLogin(req);
@@ -897,6 +920,16 @@ async function handleAuthRequest(req) {
     console.error("Authentication error:", error.message);
     return redirectToLogin(req);
   }
+}
+
+function normalizeRoles(rawRoles) {
+  if (Array.isArray(rawRoles)) {
+    return rawRoles.filter((r) => typeof r === "string" && r.trim() !== "");
+  }
+  if (typeof rawRoles === "string" && rawRoles.trim() !== "") {
+    return [rawRoles.trim()];
+  }
+  return [];
 }
 
 async function getVerifiedProfileFromCookie(req, effectiveUserId) {
@@ -915,8 +948,9 @@ async function getVerifiedProfileFromCookie(req, effectiveUserId) {
       (cachedDocId && cachedDocId === effectiveStr) ||
       (cachedEmail && effectiveStr.includes("@") && cachedEmail.toLowerCase() === effectiveStr.toLowerCase());
 
-    if (matchesUser && Array.isArray(cachedProfile.roles) && cachedProfile.roles.length > 0) {
-      return cachedProfile;
+    const cachedRoles = normalizeRoles(cachedProfile.roles);
+    if (matchesUser && cachedRoles.length > 0) {
+      return { ...cachedProfile, roles: cachedRoles };
     }
   } catch (err) {
     console.error("Profile cache cookie verification failed:", err?.message || err);
@@ -936,8 +970,8 @@ async function resolveUserFromRequest(req, payload, effectiveUserId) {
 
   // 2. Cryptographically verified JWT payload roles (prevents stale isolate RAM cache shadowing fresh logins)
   const hasTokenRoles =
-    (Array.isArray(payload.roles) && payload.roles.length > 0) ||
-    (Array.isArray(payload.customRoles) && payload.customRoles.length > 0);
+    normalizeRoles(payload.roles).length > 0 ||
+    normalizeRoles(payload.customRoles).length > 0;
   if (hasTokenRoles) {
     const tokenUser = createFallbackUser(payload);
     storeUserInCache(effectiveUserId, tokenUser);
@@ -956,13 +990,16 @@ async function resolveUserFromRequest(req, payload, effectiveUserId) {
 }
 
 function createFallbackUser(payload) {
-  const payloadRoles = Array.isArray(payload.roles) && payload.roles.length > 0
-    ? payload.roles
-    : (Array.isArray(payload.customRoles) && payload.customRoles.length > 0 ? payload.customRoles : ["User"]);
+  const rolesFromPayload = normalizeRoles(payload.roles);
+  const customRolesFromPayload = normalizeRoles(payload.customRoles);
+  const payloadRoles = rolesFromPayload.length > 0
+    ? rolesFromPayload
+    : (customRolesFromPayload.length > 0 ? customRolesFromPayload : ["User"]);
 
+  const resolvedId = payload.userId || payload._id || payload.email;
   return {
-    _id: payload.userId || payload.email,
-    userId: payload.userId || payload.email,
+    _id: resolvedId,
+    userId: resolvedId,
     roles: payloadRoles,
     name: payload.name || "User",
     email: payload.email,
@@ -1037,9 +1074,16 @@ function createRedirectWithCookies(url, activeRole, req) {
     res.cookies.set("active-role", activeRole, {
       path: "/",
       sameSite: "lax",
+      maxAge: 60 * 60 * 24 * 30,
       secure: process.env.NODE_ENV === "production",
     });
   }
+  res.cookies.set("scofist-session", "1", {
+    path: "/",
+    sameSite: "lax",
+    maxAge: 60 * 60 * 24 * 365,
+    secure: process.env.NODE_ENV === "production",
+  });
   if (req.cookies.has("force-profile-refresh")) {
     res.cookies.delete("force-profile-refresh");
   }
@@ -1047,7 +1091,7 @@ function createRedirectWithCookies(url, activeRole, req) {
 }
 
 function prepareResponse(req, token, user) {
-  const userRoles = Array.isArray(user?.roles) ? user.roles : [];
+  const userRoles = normalizeRoles(user?.roles);
 
   if (userRoles.includes("Teacher") && user?.teacherSpecificField?.status === "Retired") {
     const loginUrl = new URL("/login", req.url);
@@ -1056,6 +1100,7 @@ function prepareResponse(req, token, user) {
     logoutRes.cookies.delete("active-role");
     logoutRes.cookies.delete("profile-cache");
     logoutRes.cookies.delete("custom-member-token");
+    logoutRes.cookies.delete("scofist-session");
     return logoutRes;
   }
 
@@ -1142,8 +1187,18 @@ function prepareResponse(req, token, user) {
   res.cookies.set("active-role", activeRole, {
     path: "/",
     sameSite: "lax",
+    maxAge: 60 * 60 * 24 * 30,
     secure: process.env.NODE_ENV === "production",
   });
+
+  if (!req.cookies.get("scofist-session")?.value) {
+    res.cookies.set("scofist-session", "1", {
+      path: "/",
+      sameSite: "lax",
+      maxAge: 60 * 60 * 24 * 365,
+      secure: process.env.NODE_ENV === "production",
+    });
+  }
 
   if (req.cookies.has("force-profile-refresh")) {
     res.cookies.delete("force-profile-refresh");
@@ -1156,7 +1211,9 @@ function prepareResponse(req, token, user) {
 function redirectToLogin(req) {
   const loginUrl = new URL("/login", req.url);
   loginUrl.searchParams.set("redirect", req.nextUrl.pathname);
-  return NextResponse.redirect(loginUrl);
+  const res = NextResponse.redirect(loginUrl);
+  res.cookies.delete("scofist-session");
+  return res;
 }
 
 function redirectTo404(req) {
