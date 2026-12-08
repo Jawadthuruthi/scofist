@@ -88,11 +88,11 @@ export default function LoginPage() {
     if (loginSuccess) {
       const timer = setTimeout(() => {
         setLoginSuccess(false);
-        window.location.assign("/dashboard");
+        router.push("/dashboard");
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [loginSuccess]);
+  }, [loginSuccess, router]);
 
   const handleSendOTP = async (e) => {
     e.preventDefault();

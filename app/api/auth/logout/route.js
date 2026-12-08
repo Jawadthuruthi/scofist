@@ -25,10 +25,6 @@ export async function GET(req) {
       expires: new Date(0),
       path: "/",
     });
-    response.cookies.set("scofist-session", "", {
-      expires: new Date(0),
-      path: "/",
-    });
 
     return response;
   } catch (error) {

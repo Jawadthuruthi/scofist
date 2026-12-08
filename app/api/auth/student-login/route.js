@@ -50,12 +50,7 @@ export async function POST(req) {
         }
 
         // Check if user is a student
-        const studentRolesList = Array.isArray(user.roles)
-            ? user.roles
-            : typeof user.roles === "string" && user.roles.trim()
-                ? [user.roles.trim()]
-                : [];
-        if (!studentRolesList.includes("Student")) {
+        if (!Array.isArray(user.roles) || !user.roles.includes("Student")) {
             return NextResponse.json(
                 { message: "Access denied. Not a student account." },
                 { status: 403 }
@@ -137,13 +132,6 @@ export async function POST(req) {
             path: "/",
             sameSite: "lax",
             maxAge: 60 * 60 * 24 * 365,
-        });
-
-        response.cookies.set("scofist-session", "1", {
-            secure: process.env.NODE_ENV === "production",
-            maxAge: 60 * 60 * 24 * 365,
-            sameSite: "lax",
-            path: "/",
         });
 
         // Clear stale session cookies from any previous login

@@ -9,10 +9,6 @@ import Attendance from "@/models/Attendance";
 import StudentAttendance from "@/models/StudentAttendance";
 import TeachersLeaveRecord from "@/models/TeachersLeaveRecord";
 import LeaveRecord from "@/models/LeaveRecord";
-import "@/models/Class";
-import "@/models/Batch";
-import "@/models/Subject";
-import "@/models/User";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 

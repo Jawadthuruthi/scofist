@@ -69,13 +69,29 @@ if (!self.define) {
 }
 define(['./workbox-e43f5367'], (function (workbox) { 'use strict';
 
-  // Service worker v1.0.2 - network-only start-url and stale cache purge
+  // Service worker v1.0.1 - missing attendance alert direct navigation
   importScripts("worker-development.js");
   self.skipWaiting();
   workbox.clientsClaim();
-  workbox.registerRoute("/", new workbox.NetworkOnly({
+  workbox.registerRoute("/", new workbox.NetworkFirst({
     "cacheName": "start-url",
-    plugins: []
+    plugins: [{
+      cacheWillUpdate: async ({
+        request,
+        response,
+        event,
+        state
+      }) => {
+        if (response && response.type === 'opaqueredirect') {
+          return new Response(response.body, {
+            status: 200,
+            statusText: 'OK',
+            headers: response.headers
+          });
+        }
+        return response;
+      }
+    }]
   }), 'GET');
   workbox.registerRoute(/.*/i, new workbox.NetworkOnly({
     "cacheName": "dev",

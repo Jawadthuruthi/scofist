@@ -1,7 +1,7 @@
 ﻿"use client";
 import { Suspense } from "react";
 import { useState, useEffect } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,6 +34,7 @@ function OTPVerificationContent() {
   const [verifySuccess, setVerifySuccess] = useState(false);
   const [redirectUrl, setRedirectUrl] = useState("/dashboard");
   const [otpError, setOtpError] = useState("");
+  const router = useRouter();
   const searchParams = useSearchParams();
 
   useEffect(() => {
@@ -61,11 +62,11 @@ function OTPVerificationContent() {
     if (verifySuccess) {
       const timer = setTimeout(() => {
         setVerifySuccess(false);
-        window.location.assign(redirectUrl);
+        router.push(redirectUrl);
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [verifySuccess, redirectUrl]);
+  }, [verifySuccess, router, redirectUrl]);
 
   const formatTime = (seconds) => {
     const minutes = Math.floor(seconds / 60);

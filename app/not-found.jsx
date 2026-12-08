@@ -37,7 +37,7 @@ export default function NotFound() {
         </div>
 
         <div className="flex gap-4">
-          <Button onClick={() => window.location.assign("/dashboard")} variant="default">
+          <Button onClick={() => router.push("/dashboard")} variant="default">
             Go home
           </Button>
           <Button onClick={() => router.back()} variant="outline">

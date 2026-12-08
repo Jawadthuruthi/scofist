@@ -51,9 +51,6 @@ export default function Providers({ children }) {
         navigator.serviceWorker
           .register("/sw.js")
           .then((registration) => {
-            registration.update().catch((err) => {
-              console.warn("Service Worker update check failed:", err);
-            });
             console.log("Service Worker registered with scope:", registration.scope);
           })
           .catch((error) => {

@@ -2588,91 +2588,6 @@ export default function Dashboard({
 
   const hasClasses = classes.length > 0;
 
-  const [posterIndex, setPosterIndex] = useState(0);
-  const sortedPosters = useMemo(() => {
-    const committeePosters = settings?.org?.committeePosters || [];
-    return [...committeePosters].sort((a, b) =>
-      b.year.toString().localeCompare(a.year.toString())
-    );
-  }, [settings?.org?.committeePosters]);
-
-  const isFriday = useMemo(() => {
-    if (dateParam) {
-      const [year, month, day] = dateParam.split("-");
-      return new Date(year, month - 1, day).getDay() === 5;
-    }
-    return currentDateObj.getDay() === 5;
-  }, [dateParam, currentDateObj]);
-
-  const showTimeTable =
-    isClient &&
-    !isFriday &&
-    activeRole &&
-    ["Teacher", "College Admin", "Org Admin"].includes(activeRole) &&
-    settings?.general?.isWorkingDay;
-
-  const sortedTeachers = useMemo(() => {
-    return teachers?.sort(
-      (a, b) => new Date(a.dateOfBirth) - new Date(b.dateOfBirth)
-    );
-  }, [teachers]);
-
-  const activeScheduleName = useMemo(() => {
-    try {
-      let activeScheduleId = settings?.general?.activeSchedule;
-      if (!activeScheduleId) {
-        activeScheduleId = settings?.general?.isSpecialDay ? "thursday" : "normal";
-      }
-
-      const autoThursday = Boolean(settings?.general?.autoThursdaySchedule);
-      let isThursdayActive = false;
-      if (autoThursday && typeof dateYYYYMMDD === "string" && dateYYYYMMDD.includes("-")) {
-        const [y, m, d] = dateYYYYMMDD.split("-").map(Number);
-        const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-        if (dayOfWeek === 4) {
-          isThursdayActive = true;
-        }
-      } else if (autoThursday && currentDateObj instanceof Date && !isNaN(currentDateObj.getTime())) {
-        if (currentDateObj.getDay() === 4) {
-          isThursdayActive = true;
-        }
-      }
-
-      if (isThursdayActive) {
-        activeScheduleId = "thursday";
-      }
-
-      if (activeScheduleId === "normal" && !isThursdayActive && Array.isArray(periods) && periods.length > 0) {
-        const periodSched = periods[0]?.schedule;
-        if (periodSched && periodSched !== "normal") {
-          activeScheduleId = periodSched;
-        }
-      }
-
-      // Only show if other than normal schedule
-      if (!activeScheduleId || activeScheduleId === "normal") {
-        return null;
-      }
-
-      if (activeScheduleId === "thursday") {
-        return "Thursday Schedule";
-      }
-
-      const scheds = settings?.general?.schedules || [];
-      const found = scheds.find((s) => s.id === activeScheduleId);
-      const name = (typeof found?.name === "string" && found.name.trim()) || (settings?.general?.isSpecialDay ? "Special Day Schedule" : "");
-
-      if (!name || name === "Normal Schedule") {
-        return null;
-      }
-
-      return name;
-    } catch (e) {
-      console.warn("Error calculating activeScheduleName:", e);
-      return null;
-    }
-  }, [settings, dateYYYYMMDD, currentDateObj, periods]);
-
   if (activeRole === "Literary Leader") {
     return (
       <div className="flex flex-col space-y-4">
@@ -2700,7 +2615,16 @@ export default function Dashboard({
   }
 
   // Check for Org Admin Committee Poster
+  // Check for Org Admin Committee Poster
   if (activeRole === "Org Admin") {
+    const committeePosters = settings?.org?.committeePosters || [];
+    // Sort by year descending
+    const sortedPosters = useMemo(() => {
+      return [...committeePosters].sort((a, b) => b.year.toString().localeCompare(a.year.toString()));
+    }, [committeePosters]);
+
+    const [posterIndex, setPosterIndex] = useState(0);
+
     const currentPoster = sortedPosters[posterIndex];
 
     const handleNext = () => {
@@ -2781,6 +2705,83 @@ export default function Dashboard({
       );
     }
   }
+
+  const isFriday = useMemo(() => {
+    if (dateParam) {
+      const [year, month, day] = dateParam.split("-");
+      return new Date(year, month - 1, day).getDay() === 5;
+    }
+    return currentDateObj.getDay() === 5;
+  }, [dateParam, currentDateObj]);
+
+  const showTimeTable =
+    isClient &&
+    !isFriday &&
+    activeRole &&
+    ["Teacher", "College Admin", "Org Admin"].includes(activeRole) &&
+    settings?.general?.isWorkingDay;
+
+  const sortedTeachers = useMemo(() => {
+    return teachers?.sort(
+      (a, b) => new Date(a.dateOfBirth) - new Date(b.dateOfBirth)
+    );
+  }, [teachers]);
+
+  const activeScheduleName = useMemo(() => {
+    try {
+      let activeScheduleId = settings?.general?.activeSchedule;
+      if (!activeScheduleId) {
+        activeScheduleId = settings?.general?.isSpecialDay ? "thursday" : "normal";
+      }
+
+      const autoThursday = Boolean(settings?.general?.autoThursdaySchedule);
+      let isThursdayActive = false;
+      if (autoThursday && typeof dateYYYYMMDD === "string" && dateYYYYMMDD.includes("-")) {
+        const [y, m, d] = dateYYYYMMDD.split("-").map(Number);
+        const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+        if (dayOfWeek === 4) {
+          isThursdayActive = true;
+        }
+      } else if (autoThursday && currentDateObj instanceof Date && !isNaN(currentDateObj.getTime())) {
+        if (currentDateObj.getDay() === 4) {
+          isThursdayActive = true;
+        }
+      }
+
+      if (isThursdayActive) {
+        activeScheduleId = "thursday";
+      }
+
+      if (activeScheduleId === "normal" && !isThursdayActive && Array.isArray(periods) && periods.length > 0) {
+        const periodSched = periods[0]?.schedule;
+        if (periodSched && periodSched !== "normal") {
+          activeScheduleId = periodSched;
+        }
+      }
+
+      // Only show if other than normal schedule
+      if (!activeScheduleId || activeScheduleId === "normal") {
+        return null;
+      }
+
+      if (activeScheduleId === "thursday") {
+        return "Thursday Schedule";
+      }
+
+      const scheds = settings?.general?.schedules || [];
+      const found = scheds.find((s) => s.id === activeScheduleId);
+      const name = (typeof found?.name === "string" && found.name.trim()) || (settings?.general?.isSpecialDay ? "Special Day Schedule" : "");
+
+      if (!name || name === "Normal Schedule") {
+        return null;
+      }
+
+      return name;
+    } catch (e) {
+      console.warn("Error calculating activeScheduleName:", e);
+      return null;
+    }
+  }, [settings, dateYYYYMMDD, currentDateObj, periods]);
 
   return (
     <div className="flex flex-col">

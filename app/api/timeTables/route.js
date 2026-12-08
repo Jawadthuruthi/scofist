@@ -4,9 +4,6 @@ import TimeTable from "@/models/TimeTable";
 import DailyTimetableSnapshot from "@/models/DailyTimetableSnapshot";
 import Settings from "@/models/Settings";
 import Subject from "@/models/Subject";
-import "@/models/Class";
-import "@/models/Batch";
-import "@/models/User";
 import { NextResponse } from "next/server";
 
 // Helper — get YYYY-MM-DD in IST from any date

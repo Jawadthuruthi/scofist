@@ -112,13 +112,6 @@ export async function POST(req) {
                 maxAge: 60 * 60 * 8, // 8 hours
             });
 
-            res.cookies.set('scofist-session', '1', {
-                path: '/',
-                sameSite: 'lax',
-                secure: process.env.NODE_ENV === 'production',
-                maxAge: 60 * 60 * 8,
-            });
-
             return res;
         }
 
