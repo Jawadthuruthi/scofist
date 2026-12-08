@@ -380,8 +380,7 @@ export default function SectionWorkingDayToggle({ apiKey, general }) {
               occasion={seniorOccasion}
               onToggle={(checked) => {
                 setSeniorOn(checked);
-                if (!checked && !juniorOn) setBothOn(false);
-                else if (checked && juniorOn) setBothOn(true);
+                setBothOn(checked || juniorOn);
               }}
               onOccasionChange={setSeniorOccasion}
               loading={loading}
@@ -393,8 +392,7 @@ export default function SectionWorkingDayToggle({ apiKey, general }) {
               occasion={juniorOccasion}
               onToggle={(checked) => {
                 setJuniorOn(checked);
-                if (!checked && !seniorOn) setBothOn(false);
-                else if (checked && seniorOn) setBothOn(true);
+                setBothOn(seniorOn || checked);
               }}
               onOccasionChange={setJuniorOccasion}
               loading={loading}

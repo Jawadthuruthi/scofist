@@ -1,69 +1,30 @@
 import ErrorPage from "@/components/ErrorPage";
 import Dashboard from "@/components/Dashboard";
 import StudentDashboard from "@/components/StudentDashboard";
-import { fetchData, WEEKDAYS, getISTDateString } from "@/lib/utils";
+import { getISTDateString } from "@/lib/utils";
 import { cookies, headers } from "next/headers";
 import FestDashboard from "@/components/FestDashboard";
 import SparkDashboardClient from "./spark/SparkDashboardClient";
 import { getSparkStats } from "@/libservices/spark-services";
-import connectToDB from "@/lib/db";
-import User from "@/models/User";
+import { resolveLayoutUserAndRole } from "@/lib/userProfile";
+import { loadDashboardData, loadStudentDashboardData } from "@/lib/dashboardData";
 
-import { getCachedSettings } from "@/lib/settings";
-
-const getApiEndpoints = (dateStr) => [
-  {
-    pathname: "classes",
-    searchParams: "status=Active&projection=_id,name,shortname,batchId,teacherId,section,status,coreSubjects,majorSubjects",
-  },
-  {
-    pathname: "batches",
-  },
-  {
-    pathname: "users",
-    searchParams:
-      "projection=_id,name,email,profilePic,contactNumber,dateOfBirth,address,place,district,teacherSpecificField.status&roles=Teacher&status=Active,Principal,Guest",
-    revalidate: 0,
-  },
-
-  {
-    pathname: "periods",
-    searchParams: `date=${dateStr}`,
-    revalidate: 0,
-  },
-  {
-    pathname: "attendances",
-    searchParams: `date=${dateStr}`,
-  },
-  {
-    pathname: "leave-records",
-    searchParams: "isArrived=false",
-    key: "leave-records",
-  },
-  {
-    pathname: "teachers-leave-record",
-    searchParams: `date=${dateStr}`,
-    key: "teachersLeaveRecord",
-  },
-  {
-    pathname: "updates",
-    searchParams: "limit=10",
-    key: "updates",
-  },
-];
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default async function DashboardPage({ searchParams }) {
   try {
     const query = await searchParams;
-    const dateParam = query?.date;
+    const rawDateParam = typeof query?.date === "string" ? query.date : "";
     const todayIST = getISTDateString();
-    const dateStr = dateParam || todayIST;
+    const validDateParam =
+      /^\d{4}-\d{2}-\d{2}$/.test(rawDateParam) && rawDateParam <= todayIST
+        ? rawDateParam
+        : null;
+    const dateStr = validDateParam || todayIST;
 
-    const cookieStore = await cookies();
-    const headersList = await headers();
-    const userHeader = headersList.get("x-user");
-    const user = userHeader && userHeader !== "undefined" ? JSON.parse(userHeader) : null;
-    const activeRole = cookieStore.get("active-role")?.value || headersList.get("active-role") || user?.roles?.[0];
+    const [cookieStore, headersList] = await Promise.all([cookies(), headers()]);
+    const { user, activeRole } = await resolveLayoutUserAndRole(headersList, cookieStore);
     const apiKey = process.env.API_KEY;
 
     if (["Program Committee", "Program Leader"].includes(activeRole)) {
@@ -76,70 +37,43 @@ export default async function DashboardPage({ searchParams }) {
         return <SparkDashboardClient {...stats} />;
       } catch (error) {
         console.error("Error loading spark stats:", error);
-        // Fallback or better error handling if needed, 
-        // but error boundary should catch it.
       }
     }
 
     if (activeRole === "Student") {
       const userId = user?._id || user?.id;
+      const { classes, batches, updates, debtBalances, fullStudent } =
+        await loadStudentDashboardData(userId);
 
-      await connectToDB();
-      const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
-      const [classes, batches, updatesData, debtsRaw, fullStudent] = await Promise.all([
-        fetchData("classes", "status=Active&projection=_id,name,shortname,batchId,status"),
-        fetchData("batches"),
-        fetchData("updates", "limit=10", 60, "updates"),
-        fetch(`${baseUrl}/api/debtors?studentId=${userId}`)
-          .then(r => r.json())
-          .catch(() => ({ debts: [] })),
-        userId ? User.findById(userId).lean() : null,
-      ]);
-
-      const debtBalances = (debtsRaw.debts || [])
-        .filter(d => (d.totalAmount - (d.payments || []).reduce((s, p) => s + p.amount, 0)) > 0)
-        .map(d => ({
-          category: d.category,
-          year: d.year,
-          balance: d.totalAmount - (d.payments || []).reduce((s, p) => s + p.amount, 0),
-        }));
-
-      const updates = Array.isArray(updatesData) ? updatesData : updatesData?.updates || [];
       const hydratedStudent = fullStudent
-        ? JSON.parse(JSON.stringify({ ...user, ...fullStudent, _id: fullStudent._id?.toString() }))
+        ? { ...user, ...fullStudent, _id: fullStudent._id?.toString() }
         : user;
-      return <StudentDashboard user={hydratedStudent} apiKey={apiKey} classes={classes} batches={batches} updates={updates} debtBalances={debtBalances} showKinship={true} />;
+
+      return (
+        <StudentDashboard
+          user={hydratedStudent}
+          apiKey={apiKey}
+          classes={classes}
+          batches={batches}
+          updates={updates}
+          debtBalances={debtBalances}
+          showKinship={true}
+        />
+      );
     }
 
-    const [
+    const {
       settings,
-      [
-        classes,
-        batches,
-        teachers,
-        periods,
-        attendances,
-        leaveRecords,
-        teachersLeaveRecord,
-        updatesData,
-      ]
-    ] = await Promise.all([
-      getCachedSettings(),
-      Promise.all(
-        getApiEndpoints(dateStr).map((endpoint) =>
-          fetchData(
-            endpoint.pathname,
-            endpoint.searchParams,
-            endpoint.revalidate,
-            endpoint.key
-          )
-        )
-      )
-    ]);
-
-    const filteredLeaveRecords = leaveRecords.filter(
-      (record) => record.studentStatus === "Active"
-    );
+      classes,
+      batches,
+      teachers,
+      periods,
+      attendances,
+      leaveRecords,
+      teachersLeaveRecord,
+      timeTables,
+      dayName,
+    } = await loadDashboardData({ dateStr, activeRole });
 
     return (
       <Dashboard
@@ -147,16 +81,20 @@ export default async function DashboardPage({ searchParams }) {
         classes={classes}
         batches={batches}
         teachers={teachers}
+        timeTable={timeTables}
+        timeTableDay={dayName}
+        initialDateStr={dateStr}
+        todayIST={todayIST}
         periods={periods}
         attendances={attendances}
         settings={settings}
         activeRole={activeRole}
-        leaveRecords={filteredLeaveRecords}
+        leaveRecords={leaveRecords}
         teachersLeaveRecord={teachersLeaveRecord}
       />
     );
   } catch (error) {
-    console.error("Error loading batches:", error.message);
+    console.error("Error loading dashboard:", error?.message || error);
     return (
       <ErrorPage
         statusCode={500}
@@ -166,5 +104,3 @@ export default async function DashboardPage({ searchParams }) {
     );
   }
 }
-
-export const revalidate = 0;

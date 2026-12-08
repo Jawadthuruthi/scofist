@@ -676,10 +676,11 @@ const BulkLeaveReasonDialog = ({ open, onOpenChange, mode, label, slots, apiKey,
 };
 
 const TimeTableComponent = ({
-
   apiKey,
   teacherId,
   hidePrintButton = false,
+  timeTable: initialTimeTable = [],
+  timeTableDay = "",
   periods = [],
   attendances = [],
   classes = [],
@@ -689,10 +690,11 @@ const TimeTableComponent = ({
   role,
   settings,
   date,
+  currentTodayIST: currentTodayISTProp = null,
   leaveRecords = [],
 }) => {
   const timeTableRef = useRef(null);
-  
+
   const isCollegeAdmin = role === "College Admin" && !teacherId;
   const todayDateStr = useMemo(() => getISTDateString(date) || getISTDateString(), [date]);
   const targetDateObj = useMemo(() => {
@@ -702,7 +704,13 @@ const TimeTableComponent = ({
     }
     return getISTDate();
   }, [todayDateStr]);
-  const currentDay = useMemo(() => daysOfWeek[targetDateObj.getDay()], [targetDateObj]);
+  const currentDay = useMemo(() => {
+    if (todayDateStr && /^\d{4}-\d{2}-\d{2}$/.test(todayDateStr)) {
+      const [y, m, d] = todayDateStr.split("-").map(Number);
+      return daysOfWeek[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+    }
+    return daysOfWeek[targetDateObj.getDay()];
+  }, [todayDateStr, targetDateObj]);
   const [absenteesDialogOpen, setAbsenteesDialogOpen] = useState(false);
   const [currentDialogData, setCurrentDialogData] = useState({});
   const [currentAbsenteesList, setCurrentAbsenteesList] = useState([]);
@@ -780,35 +788,61 @@ const TimeTableComponent = ({
     return map;
   }, [attendances]);
 
+  const matchesPreloadedTimeTable =
+    !teacherId &&
+    Array.isArray(initialTimeTable) &&
+    initialTimeTable.length > 0 &&
+    (!timeTableDay || timeTableDay === currentDay);
+  const [mountTimestamp] = useState(() => Date.now());
   const { useFetchItems } = useCrud("timeTables", apiKey);
-  const fetchTimeTableQuery = useFetchItems(0, 0, {
-    day: teacherId ? null : currentDay,
-    teacherId: teacherId ? teacherId : null,
-  });
+  const fetchTimeTableQuery = useFetchItems(
+    0,
+    0,
+    {
+      day: teacherId ? null : currentDay,
+      teacherId: teacherId ? teacherId : null,
+    },
+    matchesPreloadedTimeTable
+      ? {
+          initialData: { timeTables: initialTimeTable },
+          initialDataUpdatedAt: mountTimestamp,
+        }
+      : {}
+  );
 
   const timeTable = useMemo(() => {
-    return fetchTimeTableQuery.data?.timeTables || [];
-  }, [fetchTimeTableQuery.data]);
+    if (fetchTimeTableQuery.data?.timeTables) {
+      return fetchTimeTableQuery.data.timeTables;
+    }
+    return matchesPreloadedTimeTable ? initialTimeTable : [];
+  }, [fetchTimeTableQuery.data, initialTimeTable, matchesPreloadedTimeTable]);
 
   const router = useRouter();
 
-  const currentTodayIST = useMemo(() => getISTDateString(), []);
+  const currentTodayIST = currentTodayISTProp || getISTDateString();
   const isPastDate = todayDateStr < currentTodayIST;
   const [snapshotData, setSnapshotData] = useState(null);
+  const [snapshotLoading, setSnapshotLoading] = useState(false);
 
   useEffect(() => {
     if (!isPastDate) {
       setSnapshotData(null);
+      setSnapshotLoading(false);
       return;
     }
     let isMounted = true;
+    setSnapshotLoading(true);
     fetch(`/api/timetable-snapshot?date=${todayDateStr}&populate=true`)
       .then((r) => r.json())
       .then((res) => {
         if (isMounted) setSnapshotData(res?.snapshot || null);
       })
-      .catch(() => {
+      .catch((err) => {
+        console.error("Error fetching timetable snapshot:", err);
         if (isMounted) setSnapshotData(null);
+      })
+      .finally(() => {
+        if (isMounted) setSnapshotLoading(false);
       });
     return () => {
       isMounted = false;
@@ -999,6 +1033,33 @@ const TimeTableComponent = ({
     contentRef: timeTableRef,
     documentTitle: "Time Table",
   });
+
+  if (
+    (!isPastDate && fetchTimeTableQuery.isLoading && timeTable.length === 0) ||
+    (isPastDate && snapshotLoading && !snapshotData)
+  ) {
+    return (
+      <div className="flex flex-col items-center justify-center py-12 text-muted-foreground gap-2">
+        <Loader className="h-5 w-5 animate-spin" />
+        <p className="text-sm">Loading schedule...</p>
+      </div>
+    );
+  }
+
+  if (!isPastDate && fetchTimeTableQuery.isError && timeTable.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-10 text-muted-foreground gap-3">
+        <p className="text-sm">Unable to load schedule right now.</p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => fetchTimeTableQuery.refetch()}
+        >
+          Retry
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div>

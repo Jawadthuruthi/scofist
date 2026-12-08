@@ -100,6 +100,7 @@ import TimeTableComponent from "@/components/TimeTableComponent";
 import LiteraryStudentLookup from "./LiteraryStudentLookup";
 import LiterarySummaryCard from "./LiterarySummaryCard";
 import { formatDateForDisplay, formatDateShort, sortClasses, getISTDate, getISTDateString, copyToClipboard } from "@/lib/utils";
+import { resolveSelectedDateWorkingStatus } from "@/lib/workingDays";
 import StudentProfileDialog from "@/components/StudentProfileDialog";
 import {
   Popover,
@@ -132,17 +133,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-
-// ===== CUSTOM HOOKS =====
-const useIsClient = () => {
-  const [isClient, setIsClient] = useState(false);
-
-  useEffect(() => {
-    setIsClient(true);
-  }, []);
-
-  return isClient;
-};
 
 // ===== UTILITY FUNCTIONS =====
 /**
@@ -2320,6 +2310,7 @@ const LazyTimeTable = memo(
     apiKey,
     activeRole,
     timeTable,
+    timeTableDay,
     periods,
     attendances,
     classes,
@@ -2328,6 +2319,7 @@ const LazyTimeTable = memo(
     hideEmptyClassRows = false,
     settings,
     date,
+    currentTodayIST,
     leaveRecords,
   }) => (
     <ErrorBoundary title="Failed to load Timetable">
@@ -2337,6 +2329,7 @@ const LazyTimeTable = memo(
           hidePrintButton={true}
           role={activeRole}
           timeTable={timeTable}
+          timeTableDay={timeTableDay}
           periods={periods}
           attendances={attendances}
           classes={classes}
@@ -2345,6 +2338,7 @@ const LazyTimeTable = memo(
           hideEmptyClassRows={hideEmptyClassRows}
           settings={settings}
           date={date}
+          currentTodayIST={currentTodayIST}
           leaveRecords={leaveRecords}
         />
       </Suspense>
@@ -2360,6 +2354,9 @@ export default function Dashboard({
   batches = [],
   teachers = [],
   timeTable = [],
+  timeTableDay = "",
+  initialDateStr = null,
+  todayIST: serverTodayIST = null,
   periods = [],
   attendances = [],
   leaveRecords = [],
@@ -2371,13 +2368,16 @@ export default function Dashboard({
   const [activeTab, setActiveTab] = useState("overview");
   const router = useRouter();
   const searchParams = useSearchParams();
-  const dateParam = searchParams.get("date");
-  const isClient = useIsClient();
-
-
+  const rawDateParam = searchParams.get("date");
+  const dateParam =
+    typeof rawDateParam === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawDateParam)
+      ? rawDateParam
+      : null;
 
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [todayISTStr, setTodayISTStr] = useState(() => getISTDateString());
+  const [todayISTStr, setTodayISTStr] = useState(
+    () => serverTodayIST || getISTDateString()
+  );
 
   // Periodically check if IST date rolled over (e.g. at 12:00 AM IST)
   useEffect(() => {
@@ -2400,8 +2400,12 @@ export default function Dashboard({
   }, [dateParam, router]);
 
   const dateYYYYMMDD = useMemo(() => {
-    return dateParam || todayISTStr;
-  }, [dateParam, todayISTStr]);
+    if (dateParam) return dateParam;
+    if (serverTodayIST && todayISTStr === serverTodayIST && initialDateStr) {
+      return initialDateStr;
+    }
+    return todayISTStr;
+  }, [dateParam, serverTodayIST, todayISTStr, initialDateStr]);
 
   const currentDateObj = useMemo(() => {
     if (dateYYYYMMDD) {
@@ -2588,6 +2592,103 @@ export default function Dashboard({
 
   const hasClasses = classes.length > 0;
 
+  const [posterIndex, setPosterIndex] = useState(0);
+  const sortedPosters = useMemo(() => {
+    const committeePosters = settings?.org?.committeePosters || [];
+    return [...committeePosters].sort((a, b) =>
+      b.year.toString().localeCompare(a.year.toString())
+    );
+  }, [settings?.org?.committeePosters]);
+
+  const isFriday = useMemo(() => {
+    if (typeof dateYYYYMMDD === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateYYYYMMDD)) {
+      const [year, month, day] = dateYYYYMMDD.split("-").map(Number);
+      return new Date(Date.UTC(year, month - 1, day)).getUTCDay() === 5;
+    }
+    return currentDateObj.getDay() === 5;
+  }, [dateYYYYMMDD, currentDateObj]);
+
+  const isViewingToday = dateYYYYMMDD === todayISTStr;
+  const isSelectedDateWorkingDay = useMemo(() => {
+    if (isViewingToday) {
+      return settings?.general?.isWorkingDay !== false;
+    }
+    return resolveSelectedDateWorkingStatus({
+      settings,
+      dateStr: dateYYYYMMDD,
+      todayDateStr: todayISTStr,
+    }).isWorkingDay;
+  }, [isViewingToday, settings, dateYYYYMMDD, todayISTStr]);
+
+  const showTimeTable = Boolean(
+    !isFriday &&
+    activeRole &&
+    ["Teacher", "College Admin", "Org Admin"].includes(activeRole) &&
+    isSelectedDateWorkingDay
+  );
+
+  const sortedTeachers = useMemo(() => {
+    return teachers
+      ? [...teachers].sort((a, b) => new Date(a.dateOfBirth) - new Date(b.dateOfBirth))
+      : [];
+  }, [teachers]);
+
+  const activeScheduleName = useMemo(() => {
+    try {
+      let activeScheduleId = settings?.general?.activeSchedule;
+      if (!activeScheduleId) {
+        activeScheduleId = settings?.general?.isSpecialDay ? "thursday" : "normal";
+      }
+
+      const autoThursday = Boolean(settings?.general?.autoThursdaySchedule);
+      let isThursdayActive = false;
+      if (autoThursday && typeof dateYYYYMMDD === "string" && dateYYYYMMDD.includes("-")) {
+        const [y, m, d] = dateYYYYMMDD.split("-").map(Number);
+        const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+        if (dayOfWeek === 4) {
+          isThursdayActive = true;
+        }
+      } else if (autoThursday && currentDateObj instanceof Date && !isNaN(currentDateObj.getTime())) {
+        if (currentDateObj.getDay() === 4) {
+          isThursdayActive = true;
+        }
+      }
+
+      if (isThursdayActive) {
+        activeScheduleId = "thursday";
+      }
+
+      if (activeScheduleId === "normal" && !isThursdayActive && Array.isArray(periods) && periods.length > 0) {
+        const periodSched = periods[0]?.schedule;
+        if (periodSched && periodSched !== "normal") {
+          activeScheduleId = periodSched;
+        }
+      }
+
+      // Only show if other than normal schedule
+      if (!activeScheduleId || activeScheduleId === "normal") {
+        return null;
+      }
+
+      if (activeScheduleId === "thursday") {
+        return "Thursday Schedule";
+      }
+
+      const scheds = settings?.general?.schedules || [];
+      const found = scheds.find((s) => s.id === activeScheduleId);
+      const name = (typeof found?.name === "string" && found.name.trim()) || (settings?.general?.isSpecialDay ? "Special Day Schedule" : "");
+
+      if (!name || name === "Normal Schedule") {
+        return null;
+      }
+
+      return name;
+    } catch (e) {
+      console.warn("Error calculating activeScheduleName:", e);
+      return null;
+    }
+  }, [settings, dateYYYYMMDD, currentDateObj, periods]);
+
   if (activeRole === "Literary Leader") {
     return (
       <div className="flex flex-col space-y-4">
@@ -2615,16 +2716,7 @@ export default function Dashboard({
   }
 
   // Check for Org Admin Committee Poster
-  // Check for Org Admin Committee Poster
   if (activeRole === "Org Admin") {
-    const committeePosters = settings?.org?.committeePosters || [];
-    // Sort by year descending
-    const sortedPosters = useMemo(() => {
-      return [...committeePosters].sort((a, b) => b.year.toString().localeCompare(a.year.toString()));
-    }, [committeePosters]);
-
-    const [posterIndex, setPosterIndex] = useState(0);
-
     const currentPoster = sortedPosters[posterIndex];
 
     const handleNext = () => {
@@ -2706,83 +2798,6 @@ export default function Dashboard({
     }
   }
 
-  const isFriday = useMemo(() => {
-    if (dateParam) {
-      const [year, month, day] = dateParam.split("-");
-      return new Date(year, month - 1, day).getDay() === 5;
-    }
-    return currentDateObj.getDay() === 5;
-  }, [dateParam, currentDateObj]);
-
-  const showTimeTable =
-    isClient &&
-    !isFriday &&
-    activeRole &&
-    ["Teacher", "College Admin", "Org Admin"].includes(activeRole) &&
-    settings?.general?.isWorkingDay;
-
-  const sortedTeachers = useMemo(() => {
-    return teachers?.sort(
-      (a, b) => new Date(a.dateOfBirth) - new Date(b.dateOfBirth)
-    );
-  }, [teachers]);
-
-  const activeScheduleName = useMemo(() => {
-    try {
-      let activeScheduleId = settings?.general?.activeSchedule;
-      if (!activeScheduleId) {
-        activeScheduleId = settings?.general?.isSpecialDay ? "thursday" : "normal";
-      }
-
-      const autoThursday = Boolean(settings?.general?.autoThursdaySchedule);
-      let isThursdayActive = false;
-      if (autoThursday && typeof dateYYYYMMDD === "string" && dateYYYYMMDD.includes("-")) {
-        const [y, m, d] = dateYYYYMMDD.split("-").map(Number);
-        const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-        if (dayOfWeek === 4) {
-          isThursdayActive = true;
-        }
-      } else if (autoThursday && currentDateObj instanceof Date && !isNaN(currentDateObj.getTime())) {
-        if (currentDateObj.getDay() === 4) {
-          isThursdayActive = true;
-        }
-      }
-
-      if (isThursdayActive) {
-        activeScheduleId = "thursday";
-      }
-
-      if (activeScheduleId === "normal" && !isThursdayActive && Array.isArray(periods) && periods.length > 0) {
-        const periodSched = periods[0]?.schedule;
-        if (periodSched && periodSched !== "normal") {
-          activeScheduleId = periodSched;
-        }
-      }
-
-      // Only show if other than normal schedule
-      if (!activeScheduleId || activeScheduleId === "normal") {
-        return null;
-      }
-
-      if (activeScheduleId === "thursday") {
-        return "Thursday Schedule";
-      }
-
-      const scheds = settings?.general?.schedules || [];
-      const found = scheds.find((s) => s.id === activeScheduleId);
-      const name = (typeof found?.name === "string" && found.name.trim()) || (settings?.general?.isSpecialDay ? "Special Day Schedule" : "");
-
-      if (!name || name === "Normal Schedule") {
-        return null;
-      }
-
-      return name;
-    } catch (e) {
-      console.warn("Error calculating activeScheduleName:", e);
-      return null;
-    }
-  }, [settings, dateYYYYMMDD, currentDateObj, periods]);
-
   return (
     <div className="flex flex-col">
       <Header
@@ -2850,9 +2865,9 @@ export default function Dashboard({
                         title="Previous Day"
                         onClick={() => {
                           const [y, m, d] = dateYYYYMMDD.split("-").map(Number);
-                          const prevDate = new Date(y, m - 1, d);
-                          prevDate.setDate(prevDate.getDate() - 1);
-                          const prevStr = getISTDateString(prevDate);
+                          const prevStr = new Date(Date.UTC(y, m - 1, d - 1))
+                            .toISOString()
+                            .slice(0, 10);
                           router.push(`/dashboard?date=${prevStr}`);
                         }}
                       >
@@ -2905,9 +2920,9 @@ export default function Dashboard({
                         title={dateYYYYMMDD >= todayISTStr ? "Cannot navigate to future dates" : "Next Day"}
                         onClick={() => {
                           const [y, m, d] = dateYYYYMMDD.split("-").map(Number);
-                          const nextDate = new Date(y, m - 1, d);
-                          nextDate.setDate(nextDate.getDate() + 1);
-                          const nextStr = getISTDateString(nextDate);
+                          const nextStr = new Date(Date.UTC(y, m - 1, d + 1))
+                            .toISOString()
+                            .slice(0, 10);
                           if (nextStr <= todayISTStr) {
                             if (nextStr === todayISTStr) {
                               router.push("/dashboard");
@@ -2939,6 +2954,7 @@ export default function Dashboard({
                   apiKey={apiKey}
                   activeRole={activeRole}
                   timeTable={timeTable}
+                  timeTableDay={timeTableDay}
                   periods={periods}
                   attendances={attendances}
                   classes={dashboardData.activeClasses}
@@ -2947,6 +2963,7 @@ export default function Dashboard({
                   hideEmptyClassRows={false}
                   settings={settings}
                   date={dateYYYYMMDD}
+                  currentTodayIST={todayISTStr}
                   leaveRecords={leaveRecords}
                 />
               </CardContent>

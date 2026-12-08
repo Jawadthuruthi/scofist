@@ -83,14 +83,16 @@ export default function TeacherBottomBar({ user, activeRole: activeRoleProp }) {
     },
   ];
 
-  // Eagerly prefetch all teacher navigation targets as soon as mounted
+  // Eagerly prefetch subpage navigation targets (skip dynamic /dashboard to avoid stale RSC cache)
   useEffect(() => {
     if (!isTeacher) return;
     navItems.forEach((item) => {
-      try {
-        router.prefetch(item.href);
-      } catch (err) {
-        // Safe swallow
+      if (item.href && item.href !== "/dashboard") {
+        try {
+          router.prefetch(item.href);
+        } catch (err) {
+          // Safe swallow
+        }
       }
     });
   }, [isTeacher, router]);
@@ -137,7 +139,7 @@ export default function TeacherBottomBar({ user, activeRole: activeRoleProp }) {
             <Link
               key={item.href}
               href={item.href}
-              prefetch={true}
+              prefetch={item.href === "/dashboard" ? undefined : true}
               onClick={(e) => {
                 if (item.href && item.href !== pathname) {
                   setPendingHref(item.href);
@@ -147,10 +149,12 @@ export default function TeacherBottomBar({ user, activeRole: activeRoleProp }) {
                 }
               }}
               onPointerDown={() => {
-                if (item.href) {
+                if (item.href && item.href !== "/dashboard") {
                   try {
                     router.prefetch(item.href);
-                  } catch (err) {}
+                  } catch {
+                    // Ignore prefetch errors on pointer down
+                  }
                 }
               }}
               title={item.title}

@@ -53,11 +53,11 @@ export default function BaseRoleBottomBar({
     hasRole &&
     (effectiveRole === targetRole || (!effectiveRole && user?.roles?.[0] === targetRole));
 
-  // Eagerly prefetch navigation targets
+  // Eagerly prefetch subpage navigation targets (skip dynamic /dashboard to avoid stale RSC cache)
   useEffect(() => {
     if (!isTargetActive) return;
     navItems.forEach((item) => {
-      if (item.href) {
+      if (item.href && item.href !== "/dashboard") {
         try {
           router.prefetch(item.href);
         } catch (err) {
@@ -144,7 +144,7 @@ export default function BaseRoleBottomBar({
               <Link
                 key={item.href || idx}
                 href={item.href}
-                prefetch={true}
+                prefetch={item.href === "/dashboard" ? undefined : true}
                 onClick={(e) => {
                   if (item.onClick) {
                     item.onClick(e);
@@ -153,14 +153,22 @@ export default function BaseRoleBottomBar({
                   setPendingHref(item.href);
                 }}
                 onTouchStart={() => {
-                  try {
-                    router.prefetch(item.href);
-                  } catch (err) { }
+                  if (item.href !== "/dashboard") {
+                    try {
+                      router.prefetch(item.href);
+                    } catch {
+                      // Ignore prefetch errors on touch
+                    }
+                  }
                 }}
                 onMouseEnter={() => {
-                  try {
-                    router.prefetch(item.href);
-                  } catch (err) { }
+                  if (item.href !== "/dashboard") {
+                    try {
+                      router.prefetch(item.href);
+                    } catch {
+                      // Ignore prefetch errors on hover
+                    }
+                  }
                 }}
                 title={item.title || item.label}
                 aria-label={item.title || item.label}
