@@ -2,7 +2,7 @@ import jwt from "jsonwebtoken";
 import connectToDB from "@/lib/db";
 import { NextResponse } from "next/server";
 import User from "@/models/User";
-import { getMergedUserRoles } from "@/lib/userProfile";
+import { getMergedUserRoles, mergeRoleLists } from "@/lib/userProfile";
 
 export async function POST(req) {
     const { studentId, dateOfBirth } = await req.json();
@@ -50,7 +50,8 @@ export async function POST(req) {
         }
 
         // Check if user is a student
-        if (!Array.isArray(user.roles) || !user.roles.includes("Student")) {
+        const studentRoles = mergeRoleLists(user.roles);
+        if (!studentRoles.includes("Student")) {
             return NextResponse.json(
                 { message: "Access denied. Not a student account." },
                 { status: 403 }

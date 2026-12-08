@@ -4,6 +4,7 @@ import User from "@/models/User";
 import CustomRole from "@/models/CustomRole";
 import { NextResponse } from "next/server";
 import { SignJWT } from "jose";
+import { mergeRoleLists } from "@/lib/userProfile";
 
 const SECRET_KEY = process.env.JWT_SECRET
   ? new TextEncoder().encode(process.env.JWT_SECRET)
@@ -95,11 +96,7 @@ export async function POST(req, res) {
       }
     } else {
       // Merge custom roles into existing user object
-      const allRoles = new Set([
-        ...(user.roles || []),
-        ...customRoleNames,
-      ]);
-      user.roles = Array.from(allRoles);
+      user.roles = mergeRoleLists(user.roles, customRoleNames);
     }
 
     const response = NextResponse.json({ user }, { status: 200 });
@@ -136,6 +133,30 @@ export async function POST(req, res) {
           secure: process.env.NODE_ENV === "production",
         });
         response.cookies.delete("force-profile-refresh");
+
+        // Keep long-lived auth-token synced when live DB roles differ from JWT roles
+        // so 15m profile-cache expiry never reverts user back to stale roles (-> 404).
+        const hasAuthToken = Boolean(req.cookies.get("auth-token")?.value);
+        const callerRoles = mergeRoleLists(caller?.roles);
+        const rolesChanged =
+          callerRoles.length !== user.roles.length ||
+          user.roles.some((r) => !callerRoles.includes(r));
+
+        if (hasAuthToken && rolesChanged) {
+          const refreshedAuthToken = await new SignJWT(profilePayload)
+            .setProtectedHeader({ alg: "HS256" })
+            .setIssuedAt()
+            .setExpirationTime("365d")
+            .sign(SECRET_KEY);
+
+          response.cookies.set("auth-token", refreshedAuthToken, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            maxAge: 60 * 60 * 24 * 365,
+            sameSite: "lax",
+            path: "/",
+          });
+        }
       } catch (signErr) {
         console.error("Failed to sign profile-cache cookie:", signErr?.message || signErr);
       }

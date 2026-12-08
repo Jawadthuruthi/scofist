@@ -544,7 +544,7 @@ const pages = [
   {
     title: "Results QR Code",
     path: "/dashboard/results-qr-code",
-    allowedRoles: ["Program Committee"],
+    allowedRoles: ["Program Committee", "Program Leader"],
   },
   {
     title: "Poster Customizer",
@@ -632,13 +632,17 @@ async function handleLoginPageRequest(req) {
   try {
     // Verify JWT token to check if it's valid
     const { payload } = await jwtVerify(token, SECRET_KEY);
-    const effectiveUserId = payload.userId || payload.email;
+    const effectiveUserId = getEffectiveUserId(payload);
+    if (!effectiveUserId) {
+      return NextResponse.next();
+    }
 
     // Resolve user from profile-cache cookie (DB-synced roles), then signed JWT payload, then LRU fallback
-    const user = await resolveUserFromRequest(req, payload, effectiveUserId);
+    const { user } = await resolveUserFromRequest(req, payload, effectiveUserId);
 
-    const userRoles = user?.roles || payload.roles || [];
-    const isTeacher = userRoles.includes("Teacher") || activeRole === "Teacher";
+    const resolvedRoles = normalizeRoles(user?.roles);
+    const userRoles = resolvedRoles.length > 0 ? resolvedRoles : normalizeRoles(payload.roles);
+    const validActiveRole = activeRole && userRoles.includes(activeRole) ? activeRole : null;
 
     const redirectParam = req.nextUrl.searchParams.get("redirect");
     let destinationUrl;
@@ -647,39 +651,25 @@ async function handleLoginPageRequest(req) {
     // ✅ FIX #5: Strict regex — only allow safe internal paths (no protocol-relative URLs)
     const SAFE_REDIRECT_PATTERN = /^\/[a-zA-Z0-9\-/_?=&]*$/;
     if (redirectParam && SAFE_REDIRECT_PATTERN.test(redirectParam)) {
-      destinationUrl = redirectParam;
-      if (redirectParam.startsWith("/dashboard/my-periods") && isTeacher) {
-        targetActiveRole = "Teacher";
-      } else {
-        targetActiveRole = activeRole || (isTeacher ? "Teacher" : userRoles[0]);
+      const redirectPath = normalizePath(redirectParam.split("?")[0]);
+      const allowedRoleForRedirect =
+        validActiveRole && isUserAllowed(validActiveRole, redirectPath)
+          ? validActiveRole
+          : userRoles.find((r) => isUserAllowed(r, redirectPath));
+      if (allowedRoleForRedirect) {
+        destinationUrl = redirectParam;
+        targetActiveRole = allowedRoleForRedirect;
+      } else if (redirectPath === "/dashboard" && userRoles.includes("Librarian")) {
+        destinationUrl = "/library-dashboard";
+        targetActiveRole = "Librarian";
       }
-    } else if (isTeacher) {
-      destinationUrl = "/dashboard/my-periods";
-      targetActiveRole = "Teacher";
-    } else if (activeRole === "Judge" || userRoles.includes("Judge")) {
-      destinationUrl = "/judge-portal";
-      targetActiveRole = "Judge";
-    } else if (activeRole === "Librarian" || userRoles.includes("Librarian")) {
-      destinationUrl = "/library-dashboard";
-      targetActiveRole = "Librarian";
-    } else if (activeRole === "Gate Keeper" || userRoles.includes("Gate Keeper")) {
-      destinationUrl = "/dashboard/gate-pass";
-      targetActiveRole = "Gate Keeper";
-    } else if (activeRole === "Org Admin" || userRoles.includes("Org Admin")) {
-      destinationUrl = "/dashboard/accounts";
-      targetActiveRole = "Org Admin";
-    } else if (activeRole === "Literary Leader" || userRoles.includes("Literary Leader")) {
-      destinationUrl = "/dashboard/literary-attendance";
-      targetActiveRole = "Literary Leader";
-    } else if (activeRole === "Program Committee" || userRoles.includes("Program Committee")) {
-      destinationUrl = "/dashboard/results";
-      targetActiveRole = "Program Committee";
-    } else if (activeRole === "Program Leader" || userRoles.includes("Program Leader")) {
-      destinationUrl = "/dashboard/program-registration";
-      targetActiveRole = "Program Leader";
-    } else {
-      destinationUrl = "/dashboard";
-      targetActiveRole = activeRole || userRoles[0] || "College Admin";
+    }
+
+    if (!destinationUrl) {
+      ({ destinationUrl, targetActiveRole } = resolveLandingDestination(
+        userRoles,
+        validActiveRole
+      ));
     }
 
     const res = NextResponse.redirect(new URL(destinationUrl, req.url));
@@ -760,20 +750,21 @@ async function handleApiRequest(req) {
   if (authToken) {
     try {
       const { payload } = await jwtVerify(authToken, SECRET_KEY);
-      const effectiveUserId = payload.userId || payload.email;
+      const effectiveUserId = getEffectiveUserId(payload);
 
-      const resolvedUser = await resolveUserFromRequest(req, payload, effectiveUserId);
+      const { user: resolvedUser } = await resolveUserFromRequest(req, payload, effectiveUserId);
       const clientActiveRole = req.headers.get("active-role") || req.cookies.get("active-role")?.value;
 
       // Determine user roles from resolved profile/token; fallback to clientActiveRole only if empty
-      const userRoles = Array.isArray(resolvedUser?.roles) && resolvedUser.roles.length > 0
-        ? resolvedUser.roles
+      const resolvedRolesList = normalizeRoles(resolvedUser?.roles);
+      const userRoles = resolvedRolesList.length > 0
+        ? resolvedRolesList
         : (clientActiveRole ? [clientActiveRole] : ["User"]);
 
       const user = {
         ...(resolvedUser || {}),
-        _id: resolvedUser?._id || payload.userId,
-        userId: resolvedUser?._id || payload.userId,
+        _id: resolvedUser?._id || payload.userId || payload._id,
+        userId: resolvedUser?._id || payload.userId || payload._id,
         roles: userRoles,
         name: resolvedUser?.name || payload.name || "User",
         profilePic: resolvedUser?.profilePic || payload.profilePic,
@@ -889,18 +880,133 @@ async function handleAuthRequest(req) {
   }
 
   const { payload } = decoded;
-  const effectiveUserId = payload.userId || payload.email;
+  const effectiveUserId = getEffectiveUserId(payload);
 
   if (!effectiveUserId) {
     return redirectToLogin(req);
   }
 
   try {
-    const user = await resolveUserFromRequest(req, payload, effectiveUserId);
-    return prepareResponse(req, activeToken, user);
+    const { user, fromProfileCache } = await resolveUserFromRequest(req, payload, effectiveUserId);
+    const response = prepareResponse(req, activeToken, user);
+
+    // If middleware would otherwise bounce to /404 because profile-cache was expired/absent
+    // and the 1-year auth-token carried stale roles, refresh live DB roles once before failing.
+    const locationHeader = response.headers.get("location");
+    const is404Redirect = Boolean(locationHeader && new URL(locationHeader, req.url).pathname === "/404");
+    if (!fromProfileCache && token && is404Redirect) {
+      const refreshed = await refreshUserProfileOn404(req, effectiveUserId);
+      if (refreshed?.user) {
+        storeUserInCache(effectiveUserId, refreshed.user);
+        const retryResponse = prepareResponse(req, activeToken, refreshed.user);
+        applyResponseCookies(retryResponse, refreshed.setCookies);
+        return retryResponse;
+      }
+    }
+
+    return response;
   } catch (error) {
     console.error("Authentication error:", error.message);
     return redirectToLogin(req);
+  }
+}
+
+function normalizePath(pathname) {
+  if (!pathname || pathname === "/") return "/";
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
+function normalizeRoles(rawRoles) {
+  if (Array.isArray(rawRoles)) {
+    return rawRoles
+      .filter((r) => typeof r === "string" && r.trim() !== "")
+      .map((r) => r.trim());
+  }
+  if (typeof rawRoles === "string" && rawRoles.trim() !== "") {
+    return [rawRoles.trim()];
+  }
+  return [];
+}
+
+function getEffectiveUserId(payload) {
+  return payload?.userId || payload?._id || payload?.email || "";
+}
+
+const ROLE_LANDING_PRIORITY = [
+  ["Teacher", "/dashboard/my-periods"],
+  ["Judge", "/judge-portal"],
+  ["Librarian", "/library-dashboard"],
+  ["Gate Keeper", "/dashboard/gate-pass"],
+  ["Org Admin", "/dashboard/accounts"],
+  ["Literary Leader", "/dashboard/literary-attendance"],
+  ["Program Committee", "/dashboard/results"],
+  ["Program Leader", "/dashboard/program-registration"],
+];
+
+function resolveLandingDestination(userRoles, validActiveRole) {
+  if (validActiveRole) {
+    const matched = ROLE_LANDING_PRIORITY.find(([r]) => r === validActiveRole);
+    return {
+      destinationUrl: matched ? matched[1] : "/dashboard",
+      targetActiveRole: validActiveRole,
+    };
+  }
+  for (const [roleName, path] of ROLE_LANDING_PRIORITY) {
+    if (userRoles.includes(roleName)) {
+      return { destinationUrl: path, targetActiveRole: roleName };
+    }
+  }
+  return {
+    destinationUrl: "/dashboard",
+    targetActiveRole: userRoles[0] || "College Admin",
+  };
+}
+
+function applyResponseCookies(targetRes, rawSetCookies) {
+  if (!Array.isArray(rawSetCookies) || rawSetCookies.length === 0) return;
+  for (const cookieStr of rawSetCookies) {
+    if (cookieStr) {
+      targetRes.headers.append("set-cookie", cookieStr);
+    }
+  }
+}
+
+async function refreshUserProfileOn404(req, effectiveUserId) {
+  const cookieHeader = req.headers.get("cookie");
+  if (!cookieHeader || !effectiveUserId) return null;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+    const profileUrl = new URL("/api/users/profile", req.url);
+    const res = await fetch(profileUrl.toString(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: cookieHeader,
+      },
+      body: JSON.stringify({ userId: String(effectiveUserId) }),
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.user) return null;
+
+    const setCookies = typeof res.headers.getSetCookie === "function"
+      ? res.headers.getSetCookie()
+      : (res.headers.get("set-cookie") ? [res.headers.get("set-cookie")] : []);
+
+    return {
+      user: {
+        ...data.user,
+        roles: normalizeRoles(data.user.roles),
+      },
+      setCookies,
+    };
+  } catch (err) {
+    console.warn("Middleware profile refresh fallback skipped:", err?.message || err);
+    return null;
   }
 }
 
@@ -920,8 +1026,9 @@ async function getVerifiedProfileFromCookie(req, effectiveUserId) {
       (cachedDocId && cachedDocId === effectiveStr) ||
       (cachedEmail && effectiveStr.includes("@") && cachedEmail.toLowerCase() === effectiveStr.toLowerCase());
 
-    if (matchesUser && Array.isArray(cachedProfile.roles) && cachedProfile.roles.length > 0) {
-      return cachedProfile;
+    const cachedRoles = normalizeRoles(cachedProfile.roles);
+    if (matchesUser && cachedRoles.length > 0) {
+      return { ...cachedProfile, roles: cachedRoles };
     }
   } catch (err) {
     console.error("Profile cache cookie verification failed:", err?.message || err);
@@ -936,38 +1043,41 @@ async function resolveUserFromRequest(req, payload, effectiveUserId) {
   const cachedProfile = await getVerifiedProfileFromCookie(req, effectiveUserId);
   if (cachedProfile) {
     storeUserInCache(effectiveUserId, cachedProfile);
-    return cachedProfile;
+    return { user: cachedProfile, fromProfileCache: true };
   }
 
   // 2. Cryptographically verified JWT payload roles (prevents stale isolate RAM cache shadowing fresh logins)
   const hasTokenRoles =
-    (Array.isArray(payload.roles) && payload.roles.length > 0) ||
-    (Array.isArray(payload.customRoles) && payload.customRoles.length > 0);
+    normalizeRoles(payload.roles).length > 0 ||
+    normalizeRoles(payload.customRoles).length > 0;
   if (hasTokenRoles) {
     const tokenUser = createFallbackUser(payload);
     storeUserInCache(effectiveUserId, tokenUser);
-    return tokenUser;
+    return { user: tokenUser, fromProfileCache: false };
   }
 
   // 3. In-memory LRU fallback for legacy tokens without embedded roles
   const cachedEntry = !forceRefresh ? getUserFromCache(effectiveUserId) : null;
   if (cachedEntry?.user) {
-    return cachedEntry.user;
+    return { user: cachedEntry.user, fromProfileCache: false };
   }
 
   const fallbackUser = createFallbackUser(payload);
   storeUserInCache(effectiveUserId, fallbackUser);
-  return fallbackUser;
+  return { user: fallbackUser, fromProfileCache: false };
 }
 
 function createFallbackUser(payload) {
-  const payloadRoles = Array.isArray(payload.roles) && payload.roles.length > 0
-    ? payload.roles
-    : (Array.isArray(payload.customRoles) && payload.customRoles.length > 0 ? payload.customRoles : ["User"]);
+  const rolesFromPayload = normalizeRoles(payload.roles);
+  const customRolesFromPayload = normalizeRoles(payload.customRoles);
+  const payloadRoles = rolesFromPayload.length > 0
+    ? rolesFromPayload
+    : (customRolesFromPayload.length > 0 ? customRolesFromPayload : ["User"]);
 
+  const resolvedId = payload.userId || payload._id || payload.email;
   return {
-    _id: payload.userId || payload.email,
-    userId: payload.userId || payload.email,
+    _id: resolvedId,
+    userId: resolvedId,
     roles: payloadRoles,
     name: payload.name || "User",
     email: payload.email,
@@ -978,17 +1088,19 @@ function createFallbackUser(payload) {
 }
 
 function isUserAllowed(activeRole, path) {
-  if (!activeRole) return false;
+  if (!activeRole || !path) return false;
 
-  if (path === "/dashboard") {
+  const normalizedPath = normalizePath(path);
+
+  if (normalizedPath === "/dashboard") {
     // Librarian has their own dashboard at /library-dashboard
     if (activeRole === "Librarian") return false;
     return true; // Any other authenticated role can see the dashboard
   }
 
-  let allowedRoles = exactPagesMap.get(path);
+  let allowedRoles = exactPagesMap.get(normalizedPath);
   if (!allowedRoles) {
-    const matchedPage = patternPages.find((p) => p.pattern.test(path));
+    const matchedPage = patternPages.find((p) => p.pattern.test(normalizedPath));
     if (matchedPage) {
       allowedRoles = matchedPage.allowedRoles;
     }
@@ -1052,7 +1164,7 @@ function createRedirectWithCookies(url, activeRole, req) {
 }
 
 function prepareResponse(req, token, user) {
-  const userRoles = Array.isArray(user?.roles) ? user.roles : [];
+  const userRoles = normalizeRoles(user?.roles);
 
   if (userRoles.includes("Teacher") && user?.teacherSpecificField?.status === "Retired") {
     const loginUrl = new URL("/login", req.url);
@@ -1072,8 +1184,10 @@ function prepareResponse(req, token, user) {
     activeRole = userRoles.includes("Teacher") ? "Teacher" : (userRoles[0] || "User");
   }
 
+  const normalizedPath = normalizePath(req.nextUrl.pathname);
+
   // Handle role-specific portals and landing redirects
-  if (req.nextUrl.pathname === "/dashboard") {
+  if (normalizedPath === "/dashboard") {
     if (activeRole === "Org Admin") {
       return createRedirectWithCookies(new URL("/dashboard/accounts", req.url), activeRole, req);
     }
@@ -1095,17 +1209,17 @@ function prepareResponse(req, token, user) {
   }
 
   // Validate access using the resolved active role
-  if (!isUserAllowed(activeRole, req.nextUrl.pathname)) {
+  if (!isUserAllowed(activeRole, normalizedPath)) {
     // If user has multiple roles (e.g. Teacher + Admin) and navigated to a page
     // allowed for another of their roles (e.g. /dashboard/my-periods), switch activeRole
-    const matchingRole = userRoles.find((r) => isUserAllowed(r, req.nextUrl.pathname));
+    const matchingRole = userRoles.find((r) => isUserAllowed(r, normalizedPath));
     if (matchingRole) {
       activeRole = matchingRole;
     }
   }
 
   // If still not allowed, redirect to 404
-  if (!isUserAllowed(activeRole, req.nextUrl.pathname)) {
+  if (!isUserAllowed(activeRole, normalizedPath)) {
     return redirectTo404(req);
   }
 

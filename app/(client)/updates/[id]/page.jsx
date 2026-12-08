@@ -11,7 +11,7 @@ import { notFound } from "next/navigation";
 import ShareButton from "@/components/ShareButton";
 
 export async function generateMetadata({ params }) {
-  const { id } = params;
+  const { id } = await params;
   await connectToDB();
   const update = await Update.findById(id).lean();
   
@@ -45,7 +45,7 @@ async function getSettings() {
 }
 
 export default async function UpdateDetailPage({ params }) {
-  const { id } = params;
+  const { id } = await params;
   const update = await getUpdate(id);
   const settings = await getSettings();
 
