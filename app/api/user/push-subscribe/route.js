@@ -16,31 +16,34 @@ export async function POST(req) {
 
     const subscription = await req.json();
 
-    if (!subscription || !subscription.endpoint) {
+    if (
+      !subscription ||
+      !subscription.endpoint ||
+      !subscription.keys?.p256dh ||
+      !subscription.keys?.auth
+    ) {
       return NextResponse.json(
         { error: "Invalid subscription object" },
         { status: 400 }
       );
     }
 
-    // Find the user and ensure the subscription isn't already there
-    const existingUser = await User.findById(user._id);
+    // Find the user and upsert the subscription by endpoint so rotated keys are updated
+    const existingUser = await User.findById(user._id)
+      .select("pushSubscriptions")
+      .lean();
     if (!existingUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    const currentSubs = existingUser.pushSubscriptions || [];
-    
-    // Check if subscription with same endpoint already exists
-    const exists = currentSubs.some((s) => s.endpoint === subscription.endpoint);
-    
-    if (!exists) {
-      // Add the new subscription
-      currentSubs.push(subscription);
-      await User.findByIdAndUpdate(user._id, {
-        pushSubscriptions: currentSubs,
-      });
-    }
+    const currentSubs = (existingUser.pushSubscriptions || []).filter(
+      (s) => s?.endpoint && s.endpoint !== subscription.endpoint
+    );
+    currentSubs.push(subscription);
+
+    await User.findByIdAndUpdate(user._id, {
+      $set: { pushSubscriptions: currentSubs.slice(-10) },
+    });
 
     return NextResponse.json({ success: true, message: "Subscription saved" });
   } catch (error) {

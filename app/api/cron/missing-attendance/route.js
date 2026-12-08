@@ -23,25 +23,48 @@ const getDS = (date) => {
   return `${year}-${month}-${day}`;
 };
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req) {
   try {
-    webpush.setVapidDetails(
-      "mailto:admin@scofist.com",
-      process.env.VAPID_PUBLIC_KEY || process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
-      process.env.VAPID_PRIVATE_KEY
-    );
-
-    // 1. Verify cron secret from Authorization header
+    // 1. Verify cron secret from Authorization header or query param (matches middleware.js)
     const authHeader = req.headers.get("authorization");
-    if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    const { searchParams } = new URL(req.url);
+    const cronSecretParam = searchParams.get("cronSecret");
+    const expectedCronSecret = process.env.CRON_SECRET?.trim();
+
+    if (
+      !expectedCronSecret ||
+      (authHeader !== `Bearer ${expectedCronSecret}` &&
+        cronSecretParam !== expectedCronSecret)
+    ) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const vapidPublicKey = (
+      process.env.VAPID_PUBLIC_KEY ||
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+      ""
+    ).trim();
+    const vapidPrivateKey = (process.env.VAPID_PRIVATE_KEY || "").trim();
+
+    if (!vapidPublicKey || !vapidPrivateKey) {
+      return NextResponse.json(
+        { error: "Push notification VAPID keys are not configured" },
+        { status: 500 }
+      );
+    }
+
+    webpush.setVapidDetails(
+      "mailto:admin@scofist.com",
+      vapidPublicKey,
+      vapidPrivateKey
+    );
+
     await connectToDB();
 
-
     // 1b. Check if today is a non-working day via Settings — skip entirely if so
-    const settings = await Settings.findOne({}).lean();
+    const settings = await Settings.findOne({}).select("general").lean();
 
     // Get today's IST date string for comparison with nonWorkingDays
     const nowForCheck = new Date();
@@ -49,15 +72,15 @@ export async function GET(req) {
       timeZone: "Asia/Kolkata",
     }).format(nowForCheck); // returns YYYY-MM-DD
 
-    const isNonWorkingByToggle = !settings?.general?.isWorkingDay;
+    const isNonWorkingByToggle = settings?.general?.isWorkingDay === false;
     const isNonWorkingByHistory = (settings?.general?.nonWorkingDays || []).some(
-      (dt) => new Date(dt).toISOString().split("T")[0] === todayISTDateStr
+      (dt) => getDS(dt) === todayISTDateStr
     );
     const currentOccasion = settings?.general?.occasion || "";
     const hasLogEntry = (settings?.general?.nonWorkingDaysLog || []).some(
       (entry) =>
         entry?.date &&
-        new Date(entry.date).toISOString().split("T")[0] === todayISTDateStr &&
+        getDS(entry.date) === todayISTDateStr &&
         (!currentOccasion || Boolean(entry.occasion))
     );
 
@@ -72,8 +95,7 @@ export async function GET(req) {
 
         const updatedLog = (settings?.general?.nonWorkingDaysLog || []).filter(
           (entry) =>
-            !entry?.date ||
-            new Date(entry.date).toISOString().split("T")[0] !== todayISTDateStr
+            !entry?.date || getDS(entry.date) !== todayISTDateStr
         );
         updatedLog.push({ date: todayMidnight, occasion: currentOccasion });
 
@@ -131,26 +153,38 @@ export async function GET(req) {
     // 3. Fetch timetables that have slots for today
     const timeTables = await TimeTable.find({
       "timeSlots.day": todayDay,
-    }).populate("classId", "name section").lean();
+    })
+      .populate("classId", "name section status")
+      .lean();
 
     const expectedPeriods = [];
-    
+    const seenSlotKeys = new Set();
+
     timeTables.forEach((tt) => {
-      tt.timeSlots.forEach((slot) => {
+      if (!tt.classId?._id || tt.classId.status === "Closed") return;
+
+      const classSection = tt.classId.section || "";
+      if (classSection === "Senior Da-awa" && !isSeniorOn) return;
+      if (classSection === "Junior Da-awa" && !isJuniorOn) return;
+
+      (tt.timeSlots || []).forEach((slot) => {
         if (slot.day === todayDay) {
           const validFromDS = slot.validFrom ? getDS(slot.validFrom) : null;
           const validToDS = slot.validTo ? getDS(slot.validTo) : null;
 
           if ((!validFromDS || todayDS >= validFromDS) && (!validToDS || todayDS < validToDS)) {
-            const classSection = tt.classId?.section || "";
-            if (classSection === "Senior Da-awa" && !isSeniorOn) return;
-            if (classSection === "Junior Da-awa" && !isJuniorOn) return;
+            const cId = tt.classId._id.toString();
+            const tId = slot.teacherId?.toString();
+            const sId = slot.subjectId?.toString();
+            const dedupeKey = `${cId}_${slot.periodNumber}_${tId || ""}_${sId || ""}`;
+            if (seenSlotKeys.has(dedupeKey)) return;
+            seenSlotKeys.add(dedupeKey);
 
             expectedPeriods.push({
-              classId: tt.classId._id.toString(),
+              classId: cId,
               className: tt.classId.name,
-              subjectId: slot.subjectId?.toString(),
-              teacherId: slot.teacherId?.toString(),
+              subjectId: sId,
+              teacherId: tId,
               periodNumber: slot.periodNumber,
             });
           }
@@ -195,23 +229,27 @@ export async function GET(req) {
     );
     // ──────────────────────────────────────────────────────────────────────────
 
-    // 4. Fetch today's attendance records
-    const attendances = await Attendance.find({
-      date: { $gte: startOfDay, $lte: endOfDay },
-    }).lean();
+    // 4. Fetch today's attendance and leave records (projected + lean for Atlas M0)
+    const [attendances, leaveRecords] = await Promise.all([
+      Attendance.find({
+        date: { $gte: startOfDay, $lte: endOfDay },
+      })
+        .select("classId subjectId periodNumber")
+        .lean(),
+      TeachersLeaveRecord.find({
+        date: { $gte: startOfDay, $lte: endOfDay },
+      })
+        .select("teacherId classId periodNumber")
+        .lean(),
+    ]);
 
-    // Create a set of marked periods for quick lookup
-    // Format: classId_subjectId_periodNumber
-    const markedPeriods = new Set(
-      attendances.map(
-        (att) => `${att.classId}_${att.subjectId}_${att.periodNumber}`
-      )
-    );
-
-    // Fetch teachers leave records to exclude them from missing alerts
-    const leaveRecords = await TeachersLeaveRecord.find({
-      date: { $gte: startOfDay, $lte: endOfDay },
-    }).lean();
+    // Create sets of marked periods for quick lookup (exact subject match or class+period substitution match)
+    const markedPeriods = new Set();
+    const markedClassPeriods = new Set();
+    for (const att of attendances) {
+      markedPeriods.add(`${att.classId}_${att.subjectId}_${att.periodNumber}`);
+      markedClassPeriods.add(`${att.classId}_${att.periodNumber}`);
+    }
 
     const markedLeaves = new Set(
       leaveRecords.map(
@@ -227,9 +265,14 @@ export async function GET(req) {
       if (!expected.teacherId || !expected.classId || !expected.subjectId) continue;
 
       const key = `${expected.classId}_${expected.subjectId}_${expected.periodNumber}`;
+      const classPeriodKey = `${expected.classId}_${expected.periodNumber}`;
       const leaveKey = `${expected.teacherId}_${expected.classId}_${expected.periodNumber}`;
-      
-      if (!markedPeriods.has(key) && !markedLeaves.has(leaveKey)) {
+
+      if (
+        !markedPeriods.has(key) &&
+        !markedClassPeriods.has(classPeriodKey) &&
+        !markedLeaves.has(leaveKey)
+      ) {
         if (!missingByTeacher[expected.teacherId]) {
           missingByTeacher[expected.teacherId] = [];
         }
@@ -237,71 +280,115 @@ export async function GET(req) {
       }
     }
 
-    if (Object.keys(missingByTeacher).length === 0) {
-      return NextResponse.json({ message: "All attendances marked for today!" });
+    const missingTeacherIds = Object.keys(missingByTeacher);
+    if (missingTeacherIds.length === 0) {
+      return NextResponse.json({
+        success: true,
+        message: "All attendances marked for today!",
+        missingTeachersCount: 0,
+        notificationCount: 0,
+      });
     }
 
-    // 6. Fetch subjects to display subject names
-    const subjectIds = [...new Set(expectedPeriods.map(ep => ep.subjectId).filter(Boolean))];
-    const subjects = await Subject.find({ _id: { $in: subjectIds } }).lean();
+    // 6. Fetch subjects and active teachers (projected + lean)
+    const subjectIds = [...new Set(expectedPeriods.map((ep) => ep.subjectId).filter(Boolean))];
+    const [subjects, teachers] = await Promise.all([
+      Subject.find({ _id: { $in: subjectIds } }).select("name").lean(),
+      User.find({
+        _id: { $in: missingTeacherIds },
+        "teacherSpecificField.status": { $ne: "Retired" },
+      })
+        .select("_id name pushSubscriptions")
+        .lean(),
+    ]);
+
     const subjectMap = {};
-    subjects.forEach(sub => {
+    subjects.forEach((sub) => {
       subjectMap[sub._id.toString()] = sub.name;
     });
 
     // 7. Send Push Notifications
-    const teachers = await User.find({
-      _id: { $in: Object.keys(missingByTeacher) },
-    }).lean();
-
     let notificationCount = 0;
+    let attemptedCount = 0;
+    let failedCount = 0;
+    let expiredRemovedCount = 0;
+    let teachersWithSubscriptions = 0;
+    let teachersWithoutSubscriptions = 0;
 
     const pushPromises = teachers.map(async (teacher) => {
-      if (!teacher.pushSubscriptions || teacher.pushSubscriptions.length === 0) {
+      const subs = Array.isArray(teacher.pushSubscriptions) ? teacher.pushSubscriptions : [];
+      if (subs.length === 0) {
+        teachersWithoutSubscriptions++;
         return; // Skip if teacher hasn't subscribed
       }
 
       const missing = missingByTeacher[teacher._id.toString()];
-      
+      if (!missing || missing.length === 0) return;
+
       // Sort missing periods to keep them in order
       missing.sort((a, b) => a.periodNumber - b.periodNumber);
-      
+
       const isMultiple = missing.length > 1;
-      const title = isMultiple ? `Missing Attendance Alert 🚨 (${missing.length} periods)` : "Missing Attendance Alert 🚨";
-      
-      let bodyText = `You missed marking attendance ${missing.length} period${missing.length > 1 ? 's' : ''}.\n`;
-      bodyText += missing.map((m, index) => `${index + 1}. Period: ${m.periodNumber} - ${m.className} (${subjectMap[m.subjectId] || 'Subject'})`).join("\n");
+      const title = isMultiple
+        ? `Missing Attendance Alert 🚨 (${missing.length} periods)`
+        : "Missing Attendance Alert 🚨";
+
+      let bodyText = `You missed marking attendance ${missing.length} period${missing.length > 1 ? "s" : ""}.\n`;
+      bodyText += missing
+        .map(
+          (m, index) =>
+            `${index + 1}. Period: ${m.periodNumber} - ${m.className} (${subjectMap[m.subjectId] || "Subject"})`
+        )
+        .join("\n");
 
       const payload = JSON.stringify({
         title,
         body: bodyText,
-        url: "/dashboard/my-periods"
+        url: "/dashboard/my-periods",
       });
 
-      // Deduplicate subscriptions by endpoint, keeping the newest one (last in the array)
+      // Deduplicate valid subscriptions by endpoint, keeping the newest one (last in the array)
       const uniqueSubs = [];
       const endpoints = new Set();
-      for (let i = teacher.pushSubscriptions.length - 1; i >= 0; i--) {
-        const sub = teacher.pushSubscriptions[i];
+      for (let i = subs.length - 1; i >= 0; i--) {
+        const sub = subs[i];
+        if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) continue;
         if (!endpoints.has(sub.endpoint)) {
           endpoints.add(sub.endpoint);
           uniqueSubs.push(sub);
         }
       }
 
+      if (uniqueSubs.length === 0) {
+        teachersWithoutSubscriptions++;
+        return;
+      }
+
+      teachersWithSubscriptions++;
+
       // Send to all registered devices of the teacher
       const devicePromises = uniqueSubs.map(async (sub) => {
+        attemptedCount++;
         try {
-          await webpush.sendNotification(sub, payload);
+          await webpush.sendNotification(sub, payload, {
+            timeout: 10000,
+            TTL: 86400,
+            urgency: "high",
+          });
           notificationCount++;
         } catch (error) {
-          console.error(`Failed to send push to teacher ${teacher.name}:`, error.body || error);
+          failedCount++;
+          console.error(
+            `Failed to send push to teacher ${teacher.name} (status=${error?.statusCode ?? "unknown"}):`,
+            error?.body || error?.message || error
+          );
           // If status code is 410 or 404, the subscription has expired or is no longer valid.
-          if (error.statusCode === 410 || error.statusCode === 404) {
+          if (error?.statusCode === 410 || error?.statusCode === 404) {
             try {
               await User.findByIdAndUpdate(teacher._id, {
-                $pull: { pushSubscriptions: { endpoint: sub.endpoint } }
+                $pull: { pushSubscriptions: { endpoint: sub.endpoint } },
               });
+              expiredRemovedCount++;
               console.log(`Removed expired push subscription for ${teacher.name}`);
             } catch (dbError) {
               console.error(`Failed to remove expired subscription for ${teacher.name}:`, dbError);
@@ -315,9 +402,17 @@ export async function GET(req) {
 
     await Promise.all(pushPromises);
 
-    return NextResponse.json({ 
-      success: true, 
-      message: `Sent ${notificationCount} push notifications to teachers with missing attendance.` 
+    return NextResponse.json({
+      success: true,
+      message: `Sent ${notificationCount} push notifications to teachers with missing attendance.`,
+      dateString: todayDS,
+      missingTeachersCount: missingTeacherIds.length,
+      teachersWithSubscriptions,
+      teachersWithoutSubscriptions,
+      attemptedCount,
+      notificationCount,
+      failedCount,
+      expiredRemovedCount,
     });
 
   } catch (error) {

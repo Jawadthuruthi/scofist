@@ -3,11 +3,21 @@ import connectToDB from "@/lib/db";
 import { markAbsentTeachers } from "@/lib/teacherAttendanceService";
 import Settings from "@/models/Settings";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req) {
   try {
-    const authHeader = req.headers.get('authorization');
-    if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const authHeader = req.headers.get("authorization");
+    const { searchParams } = new URL(req.url);
+    const cronSecretParam = searchParams.get("cronSecret");
+    const expectedCronSecret = process.env.CRON_SECRET?.trim();
+
+    if (
+      !expectedCronSecret ||
+      (authHeader !== `Bearer ${expectedCronSecret}` &&
+        cronSecretParam !== expectedCronSecret)
+    ) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     await connectToDB();
@@ -16,7 +26,7 @@ export async function GET(req) {
     const istTime = new Date(today.getTime() + 5.5 * 60 * 60 * 1000);
     const dateString = istTime.toISOString().split("T")[0];
 
-    const settings = await Settings.findOne({});
+    const settings = await Settings.findOne({}).select("general.isWorkingDay").lean();
 
     if (!settings?.general?.isWorkingDay) {
       return NextResponse.json(

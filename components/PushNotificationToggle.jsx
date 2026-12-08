@@ -20,13 +20,67 @@ const urlBase64ToUint8Array = (base64String) => {
   return outputArray;
 };
 
+const syncSubscriptionWithServer = async (subscription) => {
+  const res = await fetch("/api/user/push-subscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(subscription),
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData?.error || `Subscription sync failed (${res.status})`);
+  }
+};
+
+const waitForActiveRegistration = async (registerIfMissing = false) => {
+  let registration = await navigator.serviceWorker.getRegistration();
+  if (!registration && registerIfMissing) {
+    registration = await navigator.serviceWorker.register("/sw.js");
+  } else if (!registration && process.env.NODE_ENV !== "development") {
+    // Parent Providers registers /sw.js in its own effect right after mount; wait briefly for ready.
+    let timerId;
+    try {
+      registration = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => {
+          timerId = setTimeout(() => resolve(null), 4000);
+        }),
+      ]);
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
+  }
+
+  if (!registration) return null;
+  if (registration.active) return registration;
+
+  const worker = registration.installing || registration.waiting;
+  if (worker) {
+    await new Promise((resolve) => {
+      const timerId = setTimeout(resolve, 5000);
+      const onStateChange = () => {
+        if (worker.state === "activated" || worker.state === "redundant") {
+          clearTimeout(timerId);
+          worker.removeEventListener("statechange", onStateChange);
+          resolve();
+        }
+      };
+      worker.addEventListener("statechange", onStateChange);
+    });
+  }
+
+  const refreshed = await navigator.serviceWorker.getRegistration();
+  return refreshed?.active ? refreshed : null;
+};
+
 export default function PushNotificationToggle({ iconOnly = false, className }) {
-  // Enabled as default
-  const [isSubscribed, setIsSubscribed] = useState(true);
+  const [isSubscribed, setIsSubscribed] = useState(false);
   const [isSupported, setIsSupported] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
+    let isCancelled = false;
+
     // Intercept and swallow non-Error unhandled rejections (e.g. browser Event objects from disconnects)
     const handleUnhandledRejection = (event) => {
       if (
@@ -55,53 +109,76 @@ export default function PushNotificationToggle({ iconOnly = false, className }) 
     window.addEventListener("unhandledrejection", handleUnhandledRejection);
     window.addEventListener("error", handleError);
 
-    // 1. Check saved preference from localStorage (default is enabled unless explicitly "false")
-    try {
-      const savedPref = localStorage.getItem("notifications_enabled");
-      setIsSubscribed(savedPref !== "false");
-    } catch (e) {}
-
-    // 2. Check if push is supported
     const supported =
       typeof window !== "undefined" &&
       "serviceWorker" in navigator &&
       "PushManager" in window;
     setIsSupported(supported);
 
-    if (supported) {
-      checkExistingSubscription();
-    }
+    const syncExistingSubscription = async () => {
+      let isOptedOut = false;
+      try {
+        isOptedOut = localStorage.getItem("notifications_enabled") === "false";
+      } catch (storageErr) {
+        console.warn("Could not read notification preference:", storageErr);
+      }
+
+      if (
+        !supported ||
+        isOptedOut ||
+        typeof Notification === "undefined" ||
+        Notification.permission !== "granted"
+      ) {
+        if (!isCancelled) setIsSubscribed(false);
+        return;
+      }
+
+      try {
+        const registration = await waitForActiveRegistration(false);
+        if (!registration?.pushManager) {
+          if (!isCancelled) setIsSubscribed(false);
+          return;
+        }
+
+        let subscription = await registration.pushManager.getSubscription();
+        const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+        if (!subscription && vapidPublicKey) {
+          subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+          });
+        }
+
+        if (!subscription) {
+          if (!isCancelled) setIsSubscribed(false);
+          return;
+        }
+
+        await syncSubscriptionWithServer(subscription);
+        if (!isCancelled) setIsSubscribed(true);
+      } catch (error) {
+        console.warn("Could not verify/sync push subscription:", error);
+        if (!isCancelled) setIsSubscribed(false);
+      }
+    };
+
+    syncExistingSubscription();
 
     return () => {
+      isCancelled = true;
       window.removeEventListener("unhandledrejection", handleUnhandledRejection);
       window.removeEventListener("error", handleError);
     };
   }, []);
-
-  // Check existing registration safely WITHOUT registering /sw.js on mount
-  const checkExistingSubscription = async () => {
-    try {
-      const registration = await navigator.serviceWorker.getRegistration();
-      if (!registration) return;
-
-      const subscription = await registration.pushManager?.getSubscription();
-      try {
-        const savedPref = localStorage.getItem("notifications_enabled");
-        if (savedPref !== "false" && subscription) {
-          setIsSubscribed(true);
-        }
-      } catch (e) {}
-    } catch (error) {
-      console.warn("Could not check existing push subscription:", error);
-    }
-  };
 
   const unsubscribe = async () => {
     setIsLoading(true);
     try {
       try {
         localStorage.setItem("notifications_enabled", "false");
-      } catch (e) {}
+      } catch (storageErr) {
+        console.warn("Could not save notification preference:", storageErr);
+      }
       setIsSubscribed(false);
 
       if (isSupported) {
@@ -136,37 +213,24 @@ export default function PushNotificationToggle({ iconOnly = false, className }) 
   const subscribe = async () => {
     setIsLoading(true);
     try {
-      try {
-        localStorage.setItem("notifications_enabled", "true");
-      } catch (e) {}
-
       if (!isSupported) {
-        setIsSubscribed(true);
+        setIsSubscribed(false);
         if (typeof window !== "undefined" && !window.isSecureContext) {
-          toast.info("Notifications enabled (Push alerts require HTTPS)");
+          toast.error("Push alerts require an HTTPS connection.");
         } else {
-          toast.success("Notifications enabled!");
+          toast.error("Push notifications are not supported on this browser.");
         }
         return;
       }
 
-      let registration = await navigator.serviceWorker.getRegistration();
-      if (!registration) {
-        registration = await navigator.serviceWorker.register("/sw.js");
+      const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      if (!vapidPublicKey) {
+        setIsSubscribed(false);
+        toast.error("Push notifications are not configured on the server.");
+        return;
       }
 
-      if (!registration) {
-        throw new Error("Service Worker registration failed.");
-      }
-
-      if (!registration.active) {
-        for (let i = 0; i < 15; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 200));
-          registration = await navigator.serviceWorker.getRegistration();
-          if (registration?.active) break;
-        }
-      }
-
+      // Request notification permission immediately inside click handler for mobile browsers (iOS/Android)
       if (typeof Notification !== "undefined") {
         const permission = await Notification.requestPermission();
         if (permission !== "granted") {
@@ -174,40 +238,41 @@ export default function PushNotificationToggle({ iconOnly = false, className }) 
           setIsSubscribed(false);
           try {
             localStorage.setItem("notifications_enabled", "false");
-          } catch (e) {}
+          } catch (storageErr) {
+            console.warn("Could not save notification preference:", storageErr);
+          }
           return;
         }
       }
 
-      const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-      if (!vapidPublicKey) {
-        setIsSubscribed(true);
-        toast.success("Notifications enabled!");
-        return;
+      const registration = await waitForActiveRegistration(true);
+      if (!registration?.active) {
+        throw new Error("Service worker is still activating. Please try again.");
       }
 
       const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
-      const subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: convertedVapidKey,
-      });
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: convertedVapidKey,
+        });
+      }
+
+      await syncSubscriptionWithServer(subscription);
 
       try {
-        await fetch("/api/user/push-subscribe", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(subscription),
-        });
-      } catch (e) {
-        console.warn("Server subscription sync failed:", e);
+        localStorage.setItem("notifications_enabled", "true");
+      } catch (storageErr) {
+        console.warn("Could not save notification preference:", storageErr);
       }
 
       setIsSubscribed(true);
       toast.success("Notifications enabled!");
     } catch (error) {
       console.error("Error subscribing to push notifications:", error);
-      setIsSubscribed(true);
-      toast.info("Notifications enabled!");
+      setIsSubscribed(false);
+      toast.error(error?.message || "Failed to enable push notifications.");
     } finally {
       setIsLoading(false);
     }

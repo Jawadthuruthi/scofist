@@ -601,6 +601,7 @@ const PUBLIC_GET_ROUTES = new Set([
   "/api/gallery",
   "/api/rank-achievers",
   "/api/download-file",
+  "/api/app-icon",
 ]);
 
 export async function middleware(req) {
@@ -739,7 +740,11 @@ async function handleApiRequest(req) {
   }
 
   const authHeader = req.headers.get("authorization");
-  if (cronSecret === process.env.CRON_SECRET || authHeader === `Bearer ${process.env.CRON_SECRET}`) {
+  const expectedCronSecret = process.env.CRON_SECRET?.trim();
+  if (
+    expectedCronSecret &&
+    (cronSecret === expectedCronSecret || authHeader === `Bearer ${expectedCronSecret}`)
+  ) {
     return NextResponse.next({
       request: { headers: strippedHeaders },
     });
