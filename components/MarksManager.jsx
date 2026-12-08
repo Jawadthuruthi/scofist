@@ -198,6 +198,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     const individualCardRef = useRef(null);
     const fileInputRef = useRef(null);
     const [downloadingIndividual, setDownloadingIndividual] = useState(false);
+    const [preserveUnselectedExamStudents, setPreserveUnselectedExamStudents] = useState(false);
     const clientRole = Cookies.get("active-role");
     const activeRole = serverRole || clientRole;
 
@@ -468,7 +469,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         }).catch(err => console.error("Failed to fetch students", err));
     }, [selectedBatches, selectedClasses, students]);
 
-    const loadExam = (exam) => {
+    const loadExam = (exam, targetStudentId = null) => {
         setSelectedExam(exam);
         setExamName(exam.examName);
         const examSubjects = exam.subjects?.length
@@ -487,11 +488,15 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             if (sid && typeof sid === "object") return sid; // populated
             return { _id: sid, name: sid }; // fallback
         }).filter(Boolean);
+        const targetStudent = targetStudentId
+            ? examStudents.find(s => String(s._id) === String(targetStudentId))
+            : null;
         setSelectedBatches([]);
         setSelectedClasses([]);
         setStudents(examStudents);
         setAvailableStudents(examStudents);
-        setSelectedStudentIds(examStudents.map(s => s._id));
+        setSelectedStudentIds(targetStudent ? [targetStudent._id] : examStudents.map(s => s._id));
+        setPreserveUnselectedExamStudents(Boolean(targetStudent));
 
         const md = {};
         (exam.students || []).forEach(entry => {
@@ -779,6 +784,63 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             classIds.push(currentSelectedExam.classId);
         }
 
+        const serializeStudentMarks = (studentId) =>
+            validatedSubjects.reduce((acc, subj, i) => {
+                if (subj.subColumns && subj.subColumns.length > 0) {
+                    const markObj = currentMarksData[studentId]?.[i];
+                    if (markObj && typeof markObj === "object") {
+                        const scData = subj.subColumns.reduce((scAcc, sc, j) => {
+                            const v = markObj[j];
+                            if (v !== undefined && v !== "") scAcc[sc.name] = v;
+                            return scAcc;
+                        }, {});
+                        if (Object.keys(scData).length > 0) acc[subj.name] = scData;
+                    }
+                } else {
+                    const val = currentMarksData[studentId]?.[i];
+                    if (val !== undefined && val !== "") acc[subj.name] = val;
+                }
+                return acc;
+            }, {});
+
+        const existingStudentMap = new Map(
+            (currentSelectedExam?.students || []).map(entry => [
+                String(entry.studentId?._id || entry.studentId || ""),
+                entry,
+            ])
+        );
+
+        const activeIdSet = new Set(currentActiveStudents.map(st => String(st._id)));
+        const serializedActive = currentActiveStudents.map(st => {
+            const existingEntry = existingStudentMap.get(String(st._id));
+            return {
+                studentId: st._id,
+                marks: serializeStudentMarks(st._id),
+                ...(existingEntry?.manualRemark ? { manualRemark: existingEntry.manualRemark } : {}),
+            };
+        });
+
+        let studentsPayload = serializedActive;
+        if (preserveUnselectedExamStudents && currentSelectedExam?.students?.length) {
+            const preservedOthers = currentSelectedExam.students
+                .filter(entry => {
+                    const sid = String(entry.studentId?._id || entry.studentId || "");
+                    return sid && !activeIdSet.has(sid);
+                })
+                .map(entry => {
+                    const sid = entry.studentId?._id || entry.studentId;
+                    const marks = currentMarksData[sid]
+                        ? serializeStudentMarks(sid)
+                        : (entry.marks instanceof Map ? Object.fromEntries(entry.marks) : (entry.marks || {}));
+                    return {
+                        studentId: sid,
+                        marks,
+                        ...(entry.manualRemark ? { manualRemark: entry.manualRemark } : {}),
+                    };
+                });
+            studentsPayload = [...serializedActive, ...preservedOthers];
+        }
+
         const payload = {
             examName: currentExamName,
             classIds,
@@ -789,26 +851,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                 min: g.min === "" ? 0 : Number(g.min),
                 max: g.max === "" ? 100 : Number(g.max),
             })),
-            students: currentActiveStudents.map(st => ({
-                studentId: st._id,
-                marks: validatedSubjects.reduce((acc, subj, i) => {
-                    if (subj.subColumns && subj.subColumns.length > 0) {
-                        const markObj = currentMarksData[st._id]?.[i];
-                        if (markObj && typeof markObj === "object") {
-                            const scData = subj.subColumns.reduce((scAcc, sc, j) => {
-                                const v = markObj[j];
-                                if (v !== undefined && v !== "") scAcc[sc.name] = v;
-                                return scAcc;
-                            }, {});
-                            if (Object.keys(scData).length > 0) acc[subj.name] = scData;
-                        }
-                    } else {
-                        const val = currentMarksData[st._id]?.[i];
-                        if (val !== undefined && val !== "") acc[subj.name] = val;
-                    }
-                    return acc;
-                }, {}),
-            })),
+            students: studentsPayload,
         };
 
         const method = currentSelectedExam ? "PUT" : "POST";
@@ -832,8 +875,10 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                 if (thisExam) {
                     setResultExam(thisExam);
                     setSubjects(thisExam.subjects);
+                    setSelectedExam(thisExam);
+                } else if (!currentSelectedExam) {
+                    setSelectedExam(data.data);
                 }
-                if (!currentSelectedExam) setSelectedExam(data.data);
             } else {
                 toast.error(data.message || "Failed to save marks");
             }
@@ -1077,6 +1122,18 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                         el.style.top = "auto";
                     });
 
+                    clonedCard.querySelectorAll('[data-download-line="true"]').forEach((span) => {
+                        span.style.display = "block";
+                        span.style.whiteSpace = "nowrap";
+                    });
+
+                    const titleEl = clonedCard.querySelector('[data-download-title="true"]');
+                    if (titleEl && titleEl.clientWidth > 0 && titleEl.scrollWidth > titleEl.clientWidth) {
+                        const currentFs = parseFloat(clonedDoc.defaultView?.getComputedStyle(titleEl).fontSize || "16");
+                        const ratio = titleEl.clientWidth / titleEl.scrollWidth;
+                        titleEl.style.fontSize = `${Math.floor(currentFs * ratio * 10) / 10}px`;
+                    }
+
                     await prepareImagesForCanvas(clonedCard);
                     await fixSvgElements(clonedCard, cardEl);
                     await waitForImages(clonedCard);
@@ -1278,6 +1335,23 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         };
     };
 
+    const renderInstitutionName = (rawName) => {
+        const name = String(rawName || "INSTITUTION").replace(/\s+/g, " ").trim();
+        if (name.toLowerCase() === "sa-adiya college of integrated studies") {
+            return (
+                <>
+                    <span className="print:block print:whitespace-nowrap" data-download-line="true">
+                        Sa-adiya College of
+                    </span>{" "}
+                    <span className="print:block print:whitespace-nowrap" data-download-line="true">
+                        Integrated Studies
+                    </span>
+                </>
+            );
+        }
+        return name;
+    };
+
     // ── Class options filtered by selected batches
     const filteredClasses = selectedBatches.length > 0
         ? classes.filter(c => {
@@ -1376,6 +1450,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 setResultExam(null);
                                                 setResultType("class-wise");
                                                 setSelectedStudentForIndividual("");
+                                                setPreserveUnselectedExamStudents(false);
                                             }
                                         }}
                                     >
@@ -1443,6 +1518,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 setResultExam(null);
                                                 setResultType("class-wise");
                                                 setSelectedStudentForIndividual("");
+                                                setPreserveUnselectedExamStudents(false);
                                             }
                                         }}
                                     >
@@ -1506,12 +1582,12 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                             value=""
                                             onValueChange={val => {
                                                 if (val === "NEW_EXAM") {
-                                                    setIsAddingNewExam(true); setSelectedExam(null); setExamName(""); setGradingScale([]); setExamReady(false); setStudents([]); setMarksData({});
+                                                    setIsAddingNewExam(true); setSelectedExam(null); setExamName(""); setGradingScale([]); setExamReady(false); setStudents([]); setMarksData({}); setPreserveUnselectedExamStudents(false);
                                                     return;
                                                 }
                                                 const exam = allExams.find(e => e._id === val);
                                                 if (exam) { loadExam(exam); }
-                                                else { setSelectedExam(null); setIsAddingNewExam(false); setExamName(""); setSubjects([{ name: "", maxMark: 100, passMark: 40, subColumns: [] }]); setGradingScale([]); setExamReady(false); }
+                                                else { setSelectedExam(null); setIsAddingNewExam(false); setExamName(""); setSubjects([{ name: "", maxMark: 100, passMark: 40, subColumns: [] }]); setGradingScale([]); setExamReady(false); setPreserveUnselectedExamStudents(false); }
                                             }}
                                         >
                                             <SelectTrigger><SelectValue placeholder="Select exam..." /></SelectTrigger>
@@ -1537,7 +1613,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                             />
                                             <Button
                                                 size="icon" variant="ghost" className="h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive border border-input bg-background"
-                                                onClick={() => { setIsAddingNewExam(false); setSelectedExam(null); setExamName(""); setExamReady(false); setStudents([]); setMarksData({}); setSelectedBatches([]); setSelectedClasses([]); setSelectedStudentIds([]); }}
+                                                onClick={() => { setIsAddingNewExam(false); setSelectedExam(null); setExamName(""); setExamReady(false); setStudents([]); setMarksData({}); setSelectedBatches([]); setSelectedClasses([]); setSelectedStudentIds([]); setPreserveUnselectedExamStudents(false); }}
                                                 title="Cancel"
                                             >
                                                 <X className="w-4 h-4" />
@@ -1740,7 +1816,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         size="sm"
                                         variant="outline"
                                         className="h-8 py-0"
-                                        onClick={() => loadExam(resultExam)}
+                                        onClick={() => loadExam(resultExam, resultType === "individual" && selectedStudentForIndividual ? selectedStudentForIndividual : null)}
                                     >
                                         <Edit className="w-3.5 h-3.5 sm:mr-1.5" />
                                         <span className="hidden sm:inline">Edit</span>
@@ -1792,7 +1868,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 <img src={institutionData.logo.url} alt="Logo" className="w-16 h-16 object-contain" />
                                             )}
                                             <div>
-                                                <h1 className="text-xl font-bold text-gray-900">{institutionData?.name || institutionName || "INSTITUTION"}</h1>
+                                                <h1 className="text-xl font-bold text-gray-900">{renderInstitutionName(institutionData?.name || institutionName)}</h1>
                                                 {institutionData?.tagline && <p className="text-sm text-gray-600 italic">{institutionData.tagline}</p>}
                                             </div>
                                         </div>
@@ -1964,8 +2040,11 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                             <img src={institutionData.logo.url} alt="Institution Logo" className="w-10 h-10 sm:w-16 sm:h-16 object-contain shrink-0" />
                                                         )}
                                                         <div className="text-center min-w-0">
-                                                            <h2 className="text-base sm:text-2xl font-bold uppercase tracking-wide text-primary leading-tight break-words">
-                                                                {institutionData?.name || institutionName || "INSTITUTION"}
+                                                            <h2
+                                                                data-download-title="true"
+                                                                className="text-base sm:text-2xl font-bold uppercase tracking-wide text-primary leading-tight break-words"
+                                                            >
+                                                                {renderInstitutionName(institutionData?.name || institutionName)}
                                                             </h2>
                                                             {institutionData?.tagline && (
                                                                 <p className="text-xs sm:text-sm text-muted-foreground italic mt-0.5">{institutionData.tagline}</p>
@@ -1978,24 +2057,23 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     </p>
                                                 </div>
                                                 <div className="flex items-center gap-3 sm:gap-6 mb-6 bg-slate-50 dark:bg-slate-900 p-3 sm:p-6 rounded-lg border">
-                                                    <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-full bg-muted border-4 border-white dark:border-border shadow-sm flex items-center justify-center overflow-hidden shrink-0">
+                                                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-muted border-4 border-white dark:border-border shadow-sm flex items-center justify-center overflow-hidden shrink-0">
                                                         {(() => {
                                                             const photoUrl = stat.profilePic?.url;
                                                             if (photoUrl) return <img src={photoUrl} alt="Student" className="w-full h-full object-cover" />;
-                                                            return <User className="w-8 h-8 sm:w-12 sm:h-12 text-slate-400" />;
+                                                            return <User className="w-8 h-8 sm:w-10 sm:h-10 text-slate-400" />;
                                                         })()}
                                                     </div>
                                                     <div className="flex-1 min-w-0">
                                                         <h3 className="text-lg sm:text-2xl font-bold break-words">{stat.studentName}</h3>
                                                         <div className="text-muted-foreground flex flex-wrap gap-2 sm:gap-4 mt-1 text-sm">
                                                             <span>ID: <strong>{stat.studentId}</strong></span>
-                                                            <span>Rank: <strong>{stat.rank}</strong></span>
                                                         </div>
                                                     </div>
                                                 </div>
                                                 <div
                                                     data-individual-table-wrapper="true"
-                                                    className="overflow-auto max-h-[65dvh] print:overflow-visible print:max-h-none -mx-4 sm:mx-0 print:mx-0 mb-6"
+                                                    className="overflow-auto max-h-[65dvh] print:overflow-visible print:max-h-none -mx-4 sm:mx-0 print:mx-0"
                                                 >
                                                     {uniqueSubColNames.length > 0 ? (
                                                         <table className="w-full text-left border-separate border-spacing-0 border-l print:border-collapse print:border-l-0 text-xs sm:text-sm print:text-sm">
@@ -2091,6 +2169,14 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                         {totalRemark.text}
                                                                     </td>
                                                                 </tr>
+                                                                <tr className="bg-muted/40 font-bold">
+                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b font-bold">Percentage</td>
+                                                                    <td colSpan={uniqueSubColNames.length} className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">
+                                                                        {stat.percentage}%
+                                                                    </td>
+                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">Rank</td>
+                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">{stat.rank}</td>
+                                                                </tr>
                                                             </tfoot>
                                                         </table>
                                                     ) : (
@@ -2135,12 +2221,15 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                         {totalRemark.text}
                                                                     </td>
                                                                 </tr>
+                                                                <tr className="bg-muted/40 font-bold">
+                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b font-bold">Percentage</td>
+                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">{stat.percentage}%</td>
+                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">Rank</td>
+                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">{stat.rank}</td>
+                                                                </tr>
                                                             </tfoot>
                                                         </table>
                                                     )}
-                                                </div>
-                                                <div className="flex justify-center items-center border-t-2 border-slate-200 dark:border-border pt-4 text-sm sm:text-base">
-                                                    <div>Percentage: <strong className="text-lg sm:text-2xl">{stat.percentage}%</strong></div>
                                                 </div>
 
                                                 <style jsx global>{`
