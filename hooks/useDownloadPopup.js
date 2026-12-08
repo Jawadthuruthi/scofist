@@ -4,7 +4,7 @@ import { toast } from "sonner";
 /**
  * Preloads and decodes all images inside a given DOM node.
  */
-const waitForImages = async (container) => {
+export const waitForImages = async (container) => {
   if (!container) return;
   const images = Array.from(container.querySelectorAll("img"));
   if (images.length === 0) return;
@@ -37,7 +37,7 @@ const waitForImages = async (container) => {
  * This completely resolves html2canvas's failure to compute `stroke="currentColor"`,
  * CSS inheritance, and SVG rendering bugs in rasterization.
  */
-const fixSvgElements = async (clonedContainer, originalContainer) => {
+export const fixSvgElements = async (clonedContainer, originalContainer) => {
   if (!clonedContainer) return;
   const clonedSvgs = Array.from(clonedContainer.querySelectorAll("svg"));
   if (clonedSvgs.length === 0) return;
