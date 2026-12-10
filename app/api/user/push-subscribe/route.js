@@ -4,6 +4,38 @@ import { parseUser } from "@/lib/utils";
 import User from "@/models/User";
 import connectToDB from "@/lib/db";
 
+export async function GET() {
+  try {
+    const headerStore = await headers();
+    const user = parseUser(headerStore);
+
+    if (!user || !user._id) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const publicKey = (
+      process.env.VAPID_PUBLIC_KEY ||
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+      ""
+    ).trim();
+
+    if (!publicKey) {
+      return NextResponse.json(
+        { error: "Push notifications are not configured on the server." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ publicKey });
+  } catch (error) {
+    console.error("Error fetching VAPID public key:", error);
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
+  }
+}
+
 export async function POST(req) {
   try {
     await connectToDB();

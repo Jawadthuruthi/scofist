@@ -107,6 +107,19 @@ const nextConfig = {
       },
       // ── Per-file headers ─────────────────────────────────────────────────
       {
+        source: '/sw.js',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-cache, no-store, must-revalidate',
+          },
+          {
+            key: 'Pragma',
+            value: 'no-cache',
+          },
+        ],
+      },
+      {
         source: '/manifest.webmanifest',
         headers: [
           {

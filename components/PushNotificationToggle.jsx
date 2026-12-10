@@ -20,6 +20,33 @@ const urlBase64ToUint8Array = (base64String) => {
   return outputArray;
 };
 
+const applicationServerKeysMatch = (subscription, expectedKeyBytes) => {
+  const rawKey = subscription?.options?.applicationServerKey;
+  if (!rawKey) return true;
+  const actual = new Uint8Array(rawKey);
+  if (actual.length !== expectedKeyBytes.length) return false;
+  for (let i = 0; i < actual.length; i++) {
+    if (actual[i] !== expectedKeyBytes[i]) return false;
+  }
+  return true;
+};
+
+const resolveVapidPublicKey = async () => {
+  const buildKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "").trim();
+  if (buildKey) return buildKey;
+  try {
+    const res = await fetch("/api/user/push-subscribe", {
+      credentials: "include",
+    });
+    if (!res.ok) return "";
+    const data = await res.json().catch(() => ({}));
+    return (data?.publicKey || "").trim();
+  } catch (err) {
+    console.warn("Could not fetch VAPID public key from server:", err);
+    return "";
+  }
+};
+
 const syncSubscriptionWithServer = async (subscription) => {
   const res = await fetch("/api/user/push-subscribe", {
     method: "POST",
@@ -35,7 +62,9 @@ const syncSubscriptionWithServer = async (subscription) => {
 const waitForActiveRegistration = async (registerIfMissing = false) => {
   let registration = await navigator.serviceWorker.getRegistration();
   if (!registration && registerIfMissing) {
-    registration = await navigator.serviceWorker.register("/sw.js");
+    registration = await navigator.serviceWorker.register("/sw.js", {
+      updateViaCache: "none",
+    });
   } else if (!registration && process.env.NODE_ENV !== "development") {
     // Parent Providers registers /sw.js in its own effect right after mount; wait briefly for ready.
     let timerId;
@@ -140,12 +169,24 @@ export default function PushNotificationToggle({ iconOnly = false, className }) 
           return;
         }
 
+        const vapidPublicKey = await resolveVapidPublicKey();
+        const convertedVapidKey = vapidPublicKey
+          ? urlBase64ToUint8Array(vapidPublicKey)
+          : null;
+
         let subscription = await registration.pushManager.getSubscription();
-        const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-        if (!subscription && vapidPublicKey) {
+        if (
+          subscription &&
+          convertedVapidKey &&
+          !applicationServerKeysMatch(subscription, convertedVapidKey)
+        ) {
+          await subscription.unsubscribe();
+          subscription = null;
+        }
+        if (!subscription && convertedVapidKey) {
           subscription = await registration.pushManager.subscribe({
             userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+            applicationServerKey: convertedVapidKey,
           });
         }
 
@@ -223,13 +264,6 @@ export default function PushNotificationToggle({ iconOnly = false, className }) 
         return;
       }
 
-      const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-      if (!vapidPublicKey) {
-        setIsSubscribed(false);
-        toast.error("Push notifications are not configured on the server.");
-        return;
-      }
-
       // Request notification permission immediately inside click handler for mobile browsers (iOS/Android)
       if (typeof Notification !== "undefined") {
         const permission = await Notification.requestPermission();
@@ -245,6 +279,13 @@ export default function PushNotificationToggle({ iconOnly = false, className }) 
         }
       }
 
+      const vapidPublicKey = await resolveVapidPublicKey();
+      if (!vapidPublicKey) {
+        setIsSubscribed(false);
+        toast.error("Push notifications are not configured on the server.");
+        return;
+      }
+
       const registration = await waitForActiveRegistration(true);
       if (!registration?.active) {
         throw new Error("Service worker is still activating. Please try again.");
@@ -252,6 +293,10 @@ export default function PushNotificationToggle({ iconOnly = false, className }) 
 
       const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
       let subscription = await registration.pushManager.getSubscription();
+      if (subscription && !applicationServerKeysMatch(subscription, convertedVapidKey)) {
+        await subscription.unsubscribe();
+        subscription = null;
+      }
       if (!subscription) {
         subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,

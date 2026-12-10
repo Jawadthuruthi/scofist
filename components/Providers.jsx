@@ -49,8 +49,9 @@ export default function Providers({ children }) {
         });
       } else {
         navigator.serviceWorker
-          .register("/sw.js")
+          .register("/sw.js", { updateViaCache: "none" })
           .then((registration) => {
+            registration.update?.().catch(() => {});
             console.log("Service Worker registered with scope:", registration.scope);
           })
           .catch((error) => {
