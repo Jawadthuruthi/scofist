@@ -2,6 +2,7 @@ import { apiResponse } from "@/lib/apiResponse";
 import cloudinary from "@/lib/cloudinary";
 import connectToDB from "@/lib/db";
 import User from "@/models/User";
+import CustomRole from "@/models/CustomRole";
 import Class from "@/models/Class";
 import "@/models/StudentCoupon"; // Ensure schema is registered
 import { NextResponse } from "next/server";
@@ -211,10 +212,31 @@ export async function GET(req) {
         });
     }
 
-    // Execute users query and count in parallel (bounded concurrency <= 2)
-    const [users, total] = await Promise.all([
+    const shouldIncludeExternalRoleMembers =
+      rolesList.length > 0 &&
+      isOnlyNonStudents &&
+      !rolesList.includes("Teacher") &&
+      !filterParams._id &&
+      !filterParams.classId &&
+      !filterParams.batchId &&
+      !filterParams.attendanceClassId &&
+      !filterParams.status &&
+      !filterParams.profileUpdateStatus &&
+      !filterParams.isVerified &&
+      !filterParams.droppedOutReason &&
+      !filterParams.lookup &&
+      !url.searchParams.get("populate");
+
+    // Execute users query and count in parallel (bounded concurrency <= 3)
+    const [users, total, matchingCustomRoles] = await Promise.all([
       usersQuery,
       User.countDocuments(query),
+      shouldIncludeExternalRoleMembers
+        ? CustomRole.find({ name: { $in: rolesList } })
+            .select("name members")
+            .limit(100)
+            .lean()
+        : Promise.resolve([]),
     ]);
 
     // Optimize the data transformation to avoid deep cloning
@@ -307,15 +329,74 @@ export async function GET(req) {
       };
     });
 
+    let externalMembers = [];
+    if (shouldIncludeExternalRoleMembers && matchingCustomRoles.length > 0) {
+      const candidateMap = new Map();
+      const nameFilterLower = filterParams.name ? filterParams.name.toLowerCase() : "";
+      const globalFilterLower = globalSearch ? globalSearch.toLowerCase() : "";
+
+      matchingCustomRoles.forEach((cr) => {
+        (cr.members || []).forEach((m) => {
+          const emailLower = typeof m?.email === "string" ? m.email.trim().toLowerCase() : "";
+          if (!emailLower) return;
+          const displayName = m?.name?.trim() || emailLower;
+
+          if (nameFilterLower && !displayName.toLowerCase().includes(nameFilterLower)) {
+            return;
+          }
+          if (
+            globalFilterLower &&
+            !displayName.toLowerCase().includes(globalFilterLower) &&
+            !emailLower.includes(globalFilterLower)
+          ) {
+            return;
+          }
+
+          if (!candidateMap.has(emailLower)) {
+            candidateMap.set(emailLower, {
+              _id: emailLower,
+              name: displayName,
+              email: emailLower,
+              roles: [cr.name],
+            });
+          } else {
+            const existing = candidateMap.get(emailLower);
+            if (!existing.roles.includes(cr.name)) {
+              existing.roles.push(cr.name);
+            }
+          }
+        });
+      });
+
+      if (candidateMap.size > 0) {
+        const existingUserMatches = await User.find({
+          email: { $in: Array.from(candidateMap.keys()) },
+          roles: { $in: rolesList },
+        })
+          .select("email")
+          .lean();
+        const existingEmails = new Set(
+          existingUserMatches.map((u) => String(u.email || "").trim().toLowerCase())
+        );
+        externalMembers = Array.from(candidateMap.values()).filter(
+          (m) => !existingEmails.has(m.email)
+        );
+      }
+    }
+
+    const combinedUsers =
+      page === 0 ? [...formattedUsers, ...externalMembers] : formattedUsers;
+    const combinedTotal = total + externalMembers.length;
+
     return NextResponse.json(
       {
-        users: formattedUsers,
+        users: combinedUsers,
         pagination: {
           page,
           limit,
-          total,
+          total: combinedTotal,
           totalPages:
-            limit === Infinity ? 1 : Math.max(0, Math.ceil(total / limit)),
+            limit === Infinity ? 1 : Math.max(0, Math.ceil(combinedTotal / limit)),
         },
         message: "Users fetched successfully!",
       },

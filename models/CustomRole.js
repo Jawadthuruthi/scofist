@@ -24,10 +24,16 @@ const customRoleSchema = new Schema(
             unique: true,
         },
         description: { type: String, trim: true, default: '' },
+        isSystemRole: { type: Boolean, default: false },
         members: [memberSchema],
     },
     { timestamps: true }
 );
 
+customRoleSchema.index({ 'members.email': 1 });
+
+if (models.CustomRole && !models.CustomRole.schema.path('isSystemRole')) {
+    delete models.CustomRole;
+}
 const CustomRole = models.CustomRole || model('CustomRole', customRoleSchema);
 export default CustomRole;

@@ -42,21 +42,9 @@ import {
   List,
   X,
 } from 'lucide-react';
+import { STANDARD_USER_ROLES, isValidEmail, normalizeEmail } from '@/lib/roles';
 
-const AVAILABLE_ROLES = [
-  'College Admin',
-  'Org Admin',
-  'Teacher',
-  'Student',
-  'Program Committee',
-  'Program Leader',
-  'Finance',
-  'Literary Leader',
-  'Spark Admin',
-  'Library Manager',
-  'Librarian',
-  'Judge',
-];
+const AVAILABLE_ROLES = STANDARD_USER_ROLES;
 
 // ─── Error Boundary ──────────────────────────────────────────────────────────
 class TabErrorBoundary extends Component {
@@ -239,7 +227,7 @@ function AdminUsersTab({ users, customRoles, loading, refresh }) {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || 'Failed to update roles');
+        throw new Error(err.message || err.error || 'Failed to update roles');
       }
       toast.success(`Roles assigned to ${selectedUser.name || 'user'}!`);
       setIsDialogOpen(false);
@@ -306,7 +294,9 @@ function AdminUsersTab({ users, customRoles, loading, refresh }) {
                 <TableBody>
                   {filteredUsers.map((user) => {
                     const userRoles = normalizeRoles(user.roles);
-                    const uCustomRoles = getUserCustomRoles(user.email);
+                    const uCustomRoles = getUserCustomRoles(user.email).filter(
+                      (cr) => !userRoles.some((ur) => ur.toLowerCase() === cr.toLowerCase())
+                    );
                     const userId = user._id || user.id || Math.random().toString();
                     return (
                       <TableRow key={userId}>
@@ -442,35 +432,92 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
 
   // Aggregate memberships safely
   const roleGroups = [];
+  const excludedStandardRoles = new Set([
+    'Teacher',
+    'Student',
+    'Stationary',
+    'IT Lab',
+    'Finance',
+    'Library Manager',
+  ]);
 
   // Standard Roles
   const allStandardRoles = [...new Set([
     ...AVAILABLE_ROLES,
     ...(users || []).flatMap((u) => normalizeRoles(u?.roles))
   ])]
-    .filter((role) => typeof role === 'string' && role !== 'Teacher' && role !== 'Student' && role !== 'Stationary' && role !== 'IT Lab' && role !== 'Finance' && role !== 'Library Manager')
+    .filter((role) => typeof role === 'string' && !excludedStandardRoles.has(role))
     .sort((a, b) => String(a).localeCompare(String(b)));
 
+  const standardRoleNamesLower = new Set(allStandardRoles.map((r) => r.toLowerCase()));
+  const customRoleByNameLower = new Map();
+  (customRoles || []).forEach((cr) => {
+    if (!cr?.name) return;
+    customRoleByNameLower.set(String(cr.name).trim().toLowerCase(), cr);
+  });
+
   allStandardRoles.forEach((roleName) => {
-    const members = (users || []).filter((u) => u && normalizeRoles(u.roles).includes(roleName));
+    const membersMap = new Map();
+    const userMembers = (users || []).filter((u) => u && normalizeRoles(u.roles).includes(roleName));
+
+    userMembers.forEach((m) => {
+      const email = String(m?.email || '').trim();
+      const id = m?._id || m?.id || '';
+      const key = email ? email.toLowerCase() : `id:${id}`;
+      membersMap.set(key, {
+        email,
+        name: String(m?.name || m?.email || 'N/A'),
+        id,
+        customRoleId: '',
+      });
+    });
+
+    const matchingCustomRole = customRoleByNameLower.get(roleName.toLowerCase());
+    if (matchingCustomRole) {
+      const customRoleId = matchingCustomRole._id || matchingCustomRole.id || '';
+      normalizeMembers(matchingCustomRole.members).forEach((cm) => {
+        const emailLower = normalizeEmail(cm.email);
+        const key = emailLower || `cr:${cm.id}`;
+        const existing = membersMap.get(key);
+        if (existing) {
+          existing.customRoleId = customRoleId;
+          if ((!existing.name || existing.name === 'N/A') && cm.name) {
+            existing.name = cm.name;
+          }
+        } else {
+          membersMap.set(key, {
+            email: cm.email,
+            name: cm.name || cm.email,
+            id: '',
+            customRoleId,
+          });
+        }
+      });
+    }
+
+    const mergedMembers = Array.from(membersMap.values());
     roleGroups.push({
       name: roleName,
       type: 'Standard',
-      members: members.map((m) => ({
-        email: String(m?.email || ''),
-        name: String(m?.name || m?.email || 'N/A'),
-        id: m?._id || m?.id || '',
-      })),
-      total: members.length,
+      members: mergedMembers,
+      total: mergedMembers.length,
     });
   });
 
-  // Custom Roles
+  // Custom Roles (exclude backing documents for standard system roles)
   (customRoles || []).forEach((role) => {
     if (!role) return;
+    const roleNameTrimmed = String(role.name || '').trim();
+    if (
+      role.isSystemRole ||
+      standardRoleNamesLower.has(roleNameTrimmed.toLowerCase()) ||
+      excludedStandardRoles.has(roleNameTrimmed)
+    ) {
+      return;
+    }
     const members = normalizeMembers(role.members);
     roleGroups.push({
-      name: String(role.name || 'Unnamed Role'),
+      name: roleNameTrimmed || 'Unnamed Role',
       type: 'Custom',
       id: role._id || role.id,
       members: members,
@@ -485,11 +532,15 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
   });
 
   const handleAddMember = async () => {
-    if (!memberEmail.trim()) {
+    const cleanEmail = normalizeEmail(memberEmail);
+    if (!cleanEmail) {
       toast.error('Email is required');
       return;
     }
-    const cleanEmail = memberEmail.trim();
+    if (!isValidEmail(cleanEmail)) {
+      toast.error('Please enter a valid email address');
+      return;
+    }
     try {
       setAdding(true);
       if (addRole.type === 'Custom') {
@@ -499,22 +550,15 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
           body: JSON.stringify({ email: cleanEmail }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || 'Failed to add member to custom role');
+        if (!res.ok) throw new Error(data.message || data.error || `Failed to add member to custom role (HTTP ${res.status})`);
       } else {
-        const user = (users || []).find((u) => u && String(u.email || '').toLowerCase() === cleanEmail.toLowerCase());
-        if (!user) throw new Error('User not found. They must exist in the system first.');
-        const userRoles = normalizeRoles(user.roles);
-        if (userRoles.includes(addRole.name)) throw new Error('User already has this role');
-        const newRoles = [...userRoles, addRole.name];
-        const res = await fetch('/api/users', {
-          method: 'PUT',
+        const res = await fetch('/api/roles/members', {
+          method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: [user._id || user.id], roles: newRoles }),
+          body: JSON.stringify({ roleName: addRole.name, email: cleanEmail }),
         });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.message || 'Failed to update system role');
-        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || data.error || `Failed to add member to role (HTTP ${res.status})`);
       }
       toast.success('Member added successfully!');
       setAddRole(null);
@@ -537,20 +581,22 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
         );
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.message || 'Failed to remove member');
+          throw new Error(errData.message || errData.error || `Failed to remove member (HTTP ${res.status})`);
         }
       } else {
-        const user = (users || []).find((u) => u && (u._id === confirmRemove.userId || u.id === confirmRemove.userId));
-        if (!user) throw new Error('User not found');
-        const newRoles = normalizeRoles(user.roles).filter((r) => r !== confirmRemove.roleName);
-        const res = await fetch('/api/users', {
-          method: 'PUT',
+        const res = await fetch('/api/roles/members', {
+          method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: [user._id || user.id], roles: newRoles }),
+          body: JSON.stringify({
+            roleName: confirmRemove.roleName,
+            email: confirmRemove.userEmail,
+            userId: confirmRemove.userId,
+            customRoleId: confirmRemove.customRoleId,
+          }),
         });
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.message || 'Failed to update user roles');
+          throw new Error(errData.message || errData.error || `Failed to remove member (HTTP ${res.status})`);
         }
       }
       toast.success('Member removed');
@@ -713,7 +759,7 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
                       <TableCell>
                         <div className="flex flex-wrap gap-1 max-w-[400px] min-w-[200px]">
                           {group.members.map((m, idx) => (
-                            <Badge key={m.email || idx} variant="outline" className="text-[10px] font-normal whitespace-nowrap flex items-center gap-1 group/badge pr-1">
+                            <Badge key={m.email || m.id || idx} title={m.email || m.name || ''} variant="outline" className="text-[10px] font-normal whitespace-nowrap flex items-center gap-1 group/badge pr-1">
                               {m.name || m.email || 'Member'}
                               <button
                                 onClick={() => setConfirmRemove({
@@ -721,7 +767,7 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
                                   roleType: group.type,
                                   userEmail: m.email,
                                   userId: m.id,
-                                  customRoleId: group.id
+                                  customRoleId: m.customRoleId || group.id
                                 })}
                                 className="opacity-40 hover:opacity-100 hover:text-destructive transition-all"
                                 title="Remove member"
@@ -741,7 +787,10 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
                             variant="outline"
                             size="icon"
                             className="h-8 w-8"
-                            onClick={() => setAddRole({ name: group.name, type: group.type, id: group.id })}
+                            onClick={() => {
+                              setMemberEmail('');
+                              setAddRole({ name: group.name, type: group.type, id: group.id });
+                            }}
                             title="Add member"
                           >
                             <UserPlus className="h-3 w-3" />
@@ -758,7 +807,7 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
       </Card>
 
       {/* ── Add Member Dialog ── */}
-      <Dialog open={!!addRole} onOpenChange={(o) => !o && setAddRole(null)}>
+      <Dialog open={!!addRole} onOpenChange={(o) => { if (!o) { setAddRole(null); setMemberEmail(''); } }}>
         <DialogContent className="sm:max-w-md p-0 overflow-hidden [&>button.absolute]:hidden rounded-2xl flex flex-col gap-0">
           <DialogHeader className="flex flex-row items-center gap-3 mx-0 px-4 sm:px-5 py-4 border-b space-y-0 bg-muted/50 dark:bg-muted/20 sticky top-0 z-20 backdrop-blur-md shrink-0">
             <div className="p-2 rounded-lg bg-primary/10">
@@ -770,8 +819,8 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
               </DialogTitle>
               <DialogDescription className="text-sm text-muted-foreground pt-1">
                 {addRole?.type === 'Standard'
-                  ? "Enter email to assign the system role."
-                  : "Enter an email to add a new member to this custom role group."}
+                  ? "Enter any email address to assign this role, even if they do not exist in the system."
+                  : "Enter any email address to add a new member to this custom role group."}
               </DialogDescription>
             </div>
             <DialogClose className="p-1.5 -mr-1.5 rounded-lg border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground focus:outline-none">
@@ -783,6 +832,7 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
               <Label htmlFor="member-email" className="text-sm font-medium">Email Address</Label>
               <Input
                 id="member-email"
+                type="email"
                 placeholder="user@example.com"
                 value={memberEmail}
                 onChange={(e) => setMemberEmail(e.target.value)}
@@ -792,7 +842,7 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
             </div>
           </div>
           <DialogFooter className="gap-2 sm:gap-0 px-4 sm:px-5 py-3 border-t bg-muted/40 flex justify-end">
-            <Button variant="outline" onClick={() => setAddRole(null)} disabled={adding} className="w-full sm:w-auto">
+            <Button variant="outline" onClick={() => { setAddRole(null); setMemberEmail(''); }} disabled={adding} className="w-full sm:w-auto">
               Cancel
             </Button>
             <Button onClick={handleAddMember} disabled={adding} className="w-full sm:w-auto">
@@ -808,7 +858,7 @@ function RoleSummaryTab({ users, customRoles, loading, refresh }) {
         open={!!confirmRemove}
         onOpenChange={(o) => !o && setConfirmRemove(null)}
         title="Remove Member?"
-        description={`Are you sure you want to remove "${confirmRemove?.userEmail}" from the role "${confirmRemove?.roleName}"? This action is effective immediately.`}
+        description={`Are you sure you want to remove "${confirmRemove?.userEmail || confirmRemove?.userId}" from the role "${confirmRemove?.roleName}"? This action is effective immediately.`}
         onConfirm={handleRemoveMember}
         loading={removing}
         confirmText="Confirm Removal"

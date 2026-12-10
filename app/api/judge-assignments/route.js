@@ -4,6 +4,7 @@ import JudgeAssignment from "@/models/JudgeAssignment";
 import Program from "@/models/Program";
 import Division from "@/models/Division";
 import User from "@/models/User";
+import CustomRole from "@/models/CustomRole";
 
 // GET - List judge assignments
 export async function GET(request) {
@@ -25,20 +26,30 @@ export async function GET(request) {
       .sort({ createdAt: -1 })
       .populate("programId", "name rules topics criteria")
       .populate("divisionId", "name")
-      .populate("judgeId", "name");
+      .lean();
 
-    const assignments = rawAssignments.map(a => {
-      const doc = a.toObject();
-      if (doc.programId && typeof doc.programId === 'object') {
+    const judgeIds = [
+      ...new Set(rawAssignments.map((a) => a.judgeId).filter(Boolean)),
+    ];
+    const judgeUsers =
+      judgeIds.length > 0
+        ? await User.find({ _id: { $in: judgeIds } }).select("_id name").lean()
+        : [];
+    const judgeNameMap = new Map(
+      judgeUsers.map((u) => [String(u._id), u.name])
+    );
+
+    const assignments = rawAssignments.map((doc) => {
+      if (doc.programId && typeof doc.programId === "object") {
         doc.programName = doc.programId.name || doc.programName;
       }
-      if (doc.divisionId && typeof doc.divisionId === 'object') {
+      if (doc.divisionId && typeof doc.divisionId === "object") {
         doc.divisionName = doc.divisionId.name || doc.divisionName;
-        doc.divisionId = doc.divisionId._id; // Restore to string ID just in case client needs it
+        doc.divisionId = doc.divisionId._id;
       }
-      if (doc.judgeId && typeof doc.judgeId === 'object') {
-        doc.userName = doc.judgeId.name;
-        doc.judgeId = doc.judgeId._id; // Restore to string ID
+      if (doc.judgeId) {
+        doc.userName =
+          judgeNameMap.get(String(doc.judgeId)) || doc.judgeName || doc.judgeId;
       }
       return doc;
     });
@@ -123,22 +134,50 @@ export async function POST(request) {
       divisionName = division?.name || "";
     }
 
-    // Find the actual User account for this judgeId
-    const judgeUser = await User.findById(judgeId);
+    // Find the actual User account or external Judge role member for this judgeId
+    const normalizedJudgeId = String(judgeId).trim();
+    const judgeEmailLower = normalizedJudgeId.toLowerCase();
+    let resolvedJudgeId = normalizedJudgeId;
+    let defaultJudgeName = "";
 
-    if (!judgeUser) {
+    const judgeUser = await User.findById(normalizedJudgeId).select("_id name").lean()
+      || (normalizedJudgeId.includes("@")
+        ? await User.findOne({ email: judgeEmailLower }).select("_id name").lean()
+        : null);
+
+    if (judgeUser) {
+      resolvedJudgeId = judgeUser._id.toString();
+      defaultJudgeName = judgeUser.name;
+    } else if (normalizedJudgeId.includes("@")) {
+      const customJudgeRole = await CustomRole.findOne({
+        name: "Judge",
+        "members.email": judgeEmailLower,
+      })
+        .select("members")
+        .lean();
+      const member = customJudgeRole?.members?.find(
+        (m) => m.email === judgeEmailLower
+      );
+      if (member) {
+        resolvedJudgeId = judgeEmailLower;
+        defaultJudgeName =
+          member.name?.trim() || judgeEmailLower.split("@")[0].toUpperCase();
+      }
+    }
+
+    if (!judgeUser && !defaultJudgeName) {
       return NextResponse.json(
-        { 
-          success: false, 
-          message: `No Judge user account found with this ID.` 
+        {
+          success: false,
+          message: `No Judge user account found with this ID.`,
         },
         { status: 404 }
       );
     }
 
     const assignment = await JudgeAssignment.create({
-      judgeId: judgeUser._id.toString(),
-      judgeName: judgeName || judgeUser.name,
+      judgeId: resolvedJudgeId,
+      judgeName: judgeName || defaultJudgeName,
       programId,
       programName: program.name,
       divisionId: resolvedDivisionId || "",

@@ -5,23 +5,11 @@ import "./Rental.js"; // Import to ensure schema is registered
 import "./LibraryBook.js"; // Import to ensure schema is registered
 import Batch from "./Batch.js";
 import Class from "./Class.js";
+import { STANDARD_USER_ROLES } from "@/lib/roles";
 
 // Reusable enums
 // Schema updated for verification fields
-const ROLES = [
-  "College Admin",
-  "Org Admin",
-  "Teacher",
-  "Student",
-  "Library Manager",
-  "Program Committee",
-  "Program Leader",
-  "Finance",
-  "Literary Leader",
-  "Spark Admin",
-  "Librarian",
-  "Judge",
-];
+const ROLES = STANDARD_USER_ROLES;
 
 const BLOOD_GROUPS = ["", "A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
 const STUDENT_STATUSES = ["", "Active", "Dropped Out", "Graduated"];

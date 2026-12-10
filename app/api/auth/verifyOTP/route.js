@@ -3,10 +3,11 @@ import connectToDB from "@/lib/db";
 import OTP from "@/models/OTP";
 import { NextResponse } from "next/server";
 import User from "@/models/User";
-import { getMergedUserRoles } from "@/lib/userProfile";
+import CustomRole from "@/models/CustomRole";
+import { buildVirtualCustomRoleUser, mergeRoleLists } from "@/lib/userProfile";
 
 export async function POST(req) {
-  const { email: rawEmail, otp } = await req.json(); // Extract email and OTP from request
+  const { email: rawEmail, otp } = await req.json();
   const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
 
   if (!email || !otp) {
@@ -36,36 +37,44 @@ export async function POST(req) {
     }
 
     if (otpRecord.otp !== otp) {
-      await OTP.updateOne({ _id: otpRecord._id }, { $inc: { attempts: 1 } }); // Increment attempts
+      await OTP.updateOne({ _id: otpRecord._id }, { $inc: { attempts: 1 } });
       return NextResponse.json(
         { message: "Invalid OTP. Try again." },
         { status: 400 }
       );
     }
 
-    // OTP is correct, delete it from the database
     await OTP.deleteOne({ _id: otpRecord._id });
 
-    const user = await User.findOne({ email })
-      .select("_id email roles name profilePic teacherSpecificField studentSpecificField")
-      .lean();
-    if (!user) {
+    const [user, customRoles] = await Promise.all([
+      User.findOne({ email })
+        .select("_id email roles name profilePic teacherSpecificField studentSpecificField")
+        .lean(),
+      CustomRole.find({ "members.email": email })
+        .select("name members")
+        .lean(),
+    ]);
+
+    if (!user && customRoles.length === 0) {
       return NextResponse.json({ message: "User not found" }, { status: 404 });
     }
 
-    if (user.roles?.includes("Teacher") && user.teacherSpecificField?.status === "Retired") {
+    if (user?.roles?.includes("Teacher") && user.teacherSpecificField?.status === "Retired") {
       return NextResponse.json(
         { message: "Access denied. Retired teachers cannot log in." },
         { status: 403 }
       );
     }
 
-    const mergedRoles = await getMergedUserRoles(user.roles, user.email || email);
-    const rolesForToken = mergedRoles.length > 0 ? mergedRoles : user.roles;
+    const customRoleNames = customRoles.map((r) => r?.name);
+    let tokenPayload;
+    let rolesForToken;
 
-    const token = jwt.sign(
-      {
-        userId: user?._id,
+    if (user) {
+      const mergedRoles = mergeRoleLists(user.roles, customRoleNames);
+      rolesForToken = mergedRoles.length > 0 ? mergedRoles : user.roles;
+      tokenPayload = {
+        userId: user._id,
         email: user.email || email,
         roles: rolesForToken,
         name: user.name,
@@ -78,12 +87,22 @@ export async function POST(req) {
         studentSpecificField: user.studentSpecificField?.status
           ? { status: user.studentSpecificField.status }
           : undefined,
-      },
-      process.env.JWT_SECRET,
-      {
-        expiresIn: "1y",
-      }
-    );
+      };
+    } else {
+      const virtualUser = buildVirtualCustomRoleUser(email, customRoles);
+      rolesForToken = virtualUser.roles;
+      tokenPayload = {
+        userId: virtualUser.userId,
+        email: virtualUser.email,
+        roles: rolesForToken,
+        name: virtualUser.name,
+      };
+    }
+
+    const token = jwt.sign(tokenPayload, process.env.JWT_SECRET, {
+      expiresIn: "1y",
+    });
+
     const response = NextResponse.json({
       message: "OTP verification successful",
       success: true,
@@ -92,15 +111,12 @@ export async function POST(req) {
 
     response.cookies.set("auth-token", token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production", // Secure in production
-      maxAge: 60 * 60 * 24 * 365, // 1 year in seconds
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 60 * 60 * 24 * 365,
       sameSite: "lax",
       path: "/",
     });
 
-    // Clear stale session cookies from a previous login (different role).
-    // The middleware will re-compute and set the correct active-role on the
-    // first authenticated request, preventing false 404s for role changes.
     response.cookies.delete("active-role");
     response.cookies.delete("profile-cache");
     response.cookies.delete("force-profile-refresh");
