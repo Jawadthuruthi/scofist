@@ -23,7 +23,10 @@ import {
     buildExcelImportPlan,
     applyImportedRowsToMarksData,
 } from "@/lib/marksExcelImport";
-import { getAdjacentResultStudents } from "@/lib/marksResultNavigation";
+import {
+    getAdjacentResultStudents,
+    resolveSwipeNavigationDirection,
+} from "@/lib/marksResultNavigation";
 import { computeSubjectWiseResultStats } from "@/lib/marksSubjectWiseResult";
 import Cookies from "js-cookie";
 import { useReactToPrint } from "react-to-print";
@@ -261,6 +264,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
 
     const printRef = useRef(null);
     const individualCardRef = useRef(null);
+    const individualTouchStartRef = useRef(null);
     const fileInputRef = useRef(null);
     const [downloadingIndividual, setDownloadingIndividual] = useState(false);
     const [preserveUnselectedExamStudents, setPreserveUnselectedExamStudents] = useState(false);
@@ -1171,6 +1175,43 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     };
 
     const subjectWiseResult = computeSubjectWiseResultStats(resultExam, selectedSubjectForResult);
+
+    const handleIndividualTouchStart = (e) => {
+        if (e.touches && e.touches.length === 1) {
+            const scrollEl = e.target?.closest?.('[data-individual-table-wrapper="true"]') || null;
+            individualTouchStartRef.current = {
+                x: e.touches[0].clientX,
+                y: e.touches[0].clientY,
+                scrollEl,
+                startScrollLeft: scrollEl ? scrollEl.scrollLeft : 0,
+            };
+        }
+    };
+
+    const handleIndividualTouchEnd = (e, prevStudent, nextStudent) => {
+        const start = individualTouchStartRef.current;
+        individualTouchStartRef.current = null;
+        if (!start || !e.changedTouches || e.changedTouches.length === 0) return;
+
+        const endPoint = {
+            x: e.changedTouches[0].clientX,
+            y: e.changedTouches[0].clientY,
+        };
+        const tableScrolledHorizontally = start.scrollEl
+            ? Math.abs(start.scrollEl.scrollLeft - start.startScrollLeft) > 5
+            : false;
+
+        const direction = resolveSwipeNavigationDirection(
+            start,
+            endPoint,
+            tableScrolledHorizontally
+        );
+        if (direction === "next" && nextStudent) {
+            setSelectedStudentForIndividual(nextStudent.studentId);
+        } else if (direction === "prev" && prevStudent) {
+            setSelectedStudentForIndividual(prevStudent.studentId);
+        }
+    };
 
     const handlePrint = useReactToPrint({
         contentRef: printRef,
@@ -2186,7 +2227,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                 </div>
                             )
                         ) : (
-                            <div ref={printRef} className="p-2 sm:p-8 bg-white dark:bg-transparent flex justify-center">
+                            <div ref={printRef} className="p-0 sm:p-8 bg-white dark:bg-transparent flex justify-center">
                                 {selectedStudentForIndividual ? (
                                     (() => {
                                         const { stat, prevStudent, nextStudent } = getAdjacentResultStudents(
@@ -2210,7 +2251,11 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         const totalRemark = getTotalRemarkDisplay(stat.remark);
 
                                         return (
-                                            <div className="w-full flex items-center justify-center gap-1.5 sm:gap-4 print:block">
+                                            <div
+                                                className="w-full flex flex-col sm:flex-row items-center justify-center sm:gap-4 print:block"
+                                                onTouchStart={handleIndividualTouchStart}
+                                                onTouchEnd={(e) => handleIndividualTouchEnd(e, prevStudent, nextStudent)}
+                                            >
                                                 <Button
                                                     type="button"
                                                     variant="outline"
@@ -2219,15 +2264,15 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     disabled={!prevStudent}
                                                     title={prevStudent ? `Previous: ${prevStudent.studentName} (Rank ${prevStudent.rank})` : "No previous result"}
                                                     aria-label="Previous result"
-                                                    className="h-8 w-8 sm:h-10 sm:w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
+                                                    className="hidden sm:inline-flex h-10 w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
                                                 >
-                                                    <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                    <ChevronLeft className="w-5 h-5" />
                                                 </Button>
 
                                                 <div
                                                     ref={individualCardRef}
                                                     data-individual-card="true"
-                                                    className="flex-1 min-w-0 border-2 border-slate-200 dark:border-border rounded-xl p-4 sm:p-8 w-full max-w-3xl shadow-lg bg-white dark:bg-slate-950 relative print-poster"
+                                                    className="border-0 sm:border-2 sm:border-slate-200 dark:sm:border-border rounded-none sm:rounded-xl p-4 sm:p-8 w-full sm:flex-1 sm:min-w-0 max-w-3xl sm:shadow-lg bg-white dark:bg-slate-950 relative print-poster"
                                                 >
                                                 <div className="text-center mb-6 border-b pb-4">
                                                     <div className="flex items-center justify-center gap-3 mb-2">
@@ -2447,10 +2492,13 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     disabled={!nextStudent}
                                                     title={nextStudent ? `Next: ${nextStudent.studentName} (Rank ${nextStudent.rank})` : "No next result"}
                                                     aria-label="Next result"
-                                                    className="h-8 w-8 sm:h-10 sm:w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
+                                                    className="hidden sm:inline-flex h-10 w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
                                                 >
-                                                    <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                    <ChevronRight className="w-5 h-5" />
                                                 </Button>
+                                                <p className="sm:hidden print:hidden text-[11px] text-muted-foreground py-2 text-center">
+                                                    Swipe left or right to view next / previous result
+                                                </p>
                                             </div>
                                         );
                                     })()

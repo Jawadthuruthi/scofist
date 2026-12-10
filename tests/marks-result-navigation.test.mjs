@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getAdjacentResultStudents } from "../lib/marksResultNavigation.js";
+import {
+  getAdjacentResultStudents,
+  resolveSwipeNavigationDirection,
+} from "../lib/marksResultNavigation.js";
 
 test("returns rank-ordered prev and next students and handles first/last boundaries", () => {
   const rankedStats = [
@@ -38,4 +41,30 @@ test("returns null neighbors when student is missing or list has one entry", () 
   assert.equal(missing.stat, null);
   assert.equal(missing.prevStudent, null);
   assert.equal(missing.nextStudent, null);
+});
+
+test("resolveSwipeNavigationDirection detects horizontal swipes and ignores vertical or table scrolls", () => {
+  assert.equal(
+    resolveSwipeNavigationDirection({ x: 240, y: 300 }, { x: 140, y: 310 }, false),
+    "next"
+  );
+  assert.equal(
+    resolveSwipeNavigationDirection({ x: 100, y: 300 }, { x: 210, y: 305 }, false),
+    "prev"
+  );
+  // Short tap / tiny movement ignored
+  assert.equal(
+    resolveSwipeNavigationDirection({ x: 100, y: 300 }, { x: 120, y: 300 }, false),
+    null
+  );
+  // Vertical scroll ignored
+  assert.equal(
+    resolveSwipeNavigationDirection({ x: 100, y: 200 }, { x: 160, y: 320 }, false),
+    null
+  );
+  // Horizontal scroll inside a wide table ignored
+  assert.equal(
+    resolveSwipeNavigationDirection({ x: 240, y: 300 }, { x: 120, y: 305 }, true),
+    null
+  );
 });
