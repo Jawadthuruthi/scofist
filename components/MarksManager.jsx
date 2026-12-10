@@ -11,9 +11,20 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Trash2, Save, Plus, Printer, Trophy, Edit, Settings, X, User, Check, ChevronsUpDown, Search, FileSpreadsheet, Lock, Unlock, Eye, EyeOff, AlertTriangle, Loader2, Download } from "lucide-react";
+import { Trash2, Save, Plus, Printer, Trophy, Edit, Settings, X, User, Check, ChevronsUpDown, Search, FileSpreadsheet, Lock, Unlock, Eye, EyeOff, AlertTriangle, Loader2, Download, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { sortClasses } from "@/lib/utils";
+import {
+    prepareSubColumnsForEdit,
+    buildSavedSubject,
+    remapMarksOnSubjectEdit,
+} from "@/lib/marksSubjectEdit";
+import {
+    buildExcelImportPlan,
+    applyImportedRowsToMarksData,
+} from "@/lib/marksExcelImport";
+import { getAdjacentResultStudents } from "@/lib/marksResultNavigation";
+import { computeSubjectWiseResultStats } from "@/lib/marksSubjectWiseResult";
 import Cookies from "js-cookie";
 import { useReactToPrint } from "react-to-print";
 import { ComboBox } from "@/components/ui/combobox";
@@ -150,6 +161,59 @@ function MultiSelect({ options = [], selected = [], onChange, placeholder = "Sel
     );
 }
 
+// ─── Shared Subject Delete Confirmation Content ───────────────────────────────
+function SubjectDeleteAlertContent({
+    subjectName,
+    description,
+    confirmLabel = "Confirm Delete",
+    onCancel,
+    onConfirm,
+}) {
+    return (
+        <AlertDialogContent className="sm:max-w-md flex flex-col p-0 gap-0 overflow-hidden rounded-2xl [&>button.absolute]:hidden border shadow-2xl">
+            <AlertDialogHeader className="flex flex-row items-center gap-3 mx-0 px-5 py-4 border-b space-y-0 bg-destructive/5 dark:bg-destructive/10 sticky top-0 z-20 backdrop-blur-md shrink-0 text-left">
+                <div className="p-2 rounded-lg bg-destructive/10 shrink-0 text-destructive">
+                    <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="flex-1 text-left space-y-0.5 min-w-0">
+                    <AlertDialogTitle className="text-lg font-bold m-0 text-destructive">
+                        Delete Subject?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription className="m-0 text-xs text-muted-foreground pt-0.5">
+                        This action cannot be undone
+                    </AlertDialogDescription>
+                </div>
+                <AlertDialogCancel asChild>
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        className="p-1.5 -mr-1.5 ml-1 rounded-lg border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer shrink-0"
+                        aria-label="Close"
+                    >
+                        <X className="h-5 w-5" />
+                    </button>
+                </AlertDialogCancel>
+            </AlertDialogHeader>
+            <div className="p-5 text-sm text-muted-foreground leading-relaxed">
+                Are you sure you want to delete{" "}
+                <strong className="text-foreground">{subjectName || "this subject"}</strong>?{" "}
+                {description}
+            </div>
+            <AlertDialogFooter className="px-5 py-3.5 border-t bg-muted/20 flex flex-row items-center justify-end gap-2 w-full">
+                <AlertDialogCancel onClick={onCancel} className="h-9 px-4 text-xs mt-0">
+                    Cancel
+                </AlertDialogCancel>
+                <AlertDialogAction
+                    onClick={onConfirm}
+                    className="h-9 px-4 text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                >
+                    {confirmLabel}
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    );
+}
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function MarksManager({ apiKey, activeRole: serverRole }) {
     const [batches, setBatches] = useState([]);
@@ -182,6 +246,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     const [isAddingNewExam, setIsAddingNewExam] = useState(false);
     const [resultType, setResultType] = useState("class-wise");
     const [selectedStudentForIndividual, setSelectedStudentForIndividual] = useState("");
+    const [selectedSubjectForResult, setSelectedSubjectForResult] = useState("");
     const [institutionName, setInstitutionName] = useState("");
     const [institutionData, setInstitutionData] = useState({});
     const [showSavedPopup, setShowSavedPopup] = useState(false);
@@ -218,133 +283,82 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                 return;
             }
 
-            const headers = jsonData[0] || [];
-            
-            const admNoIndex = headers.findIndex(h => h && typeof h === "string" && h.toLowerCase().replace(/\./g, "").includes("adm"));
-            const nameIndex = headers.findIndex(h => h && typeof h === "string" && (h.toLowerCase().includes("student") || h.toLowerCase() === "name"));
-            const idIndex = headers.findIndex(h => h && typeof h === "string" && h.toLowerCase() === "id");
-
-            let dataStartIndex = 1;
-            let subHeaders = null;
-
-            if (jsonData.length > 1) {
-                const row2 = jsonData[1];
-                const nameCell = nameIndex >= 0 ? row2[nameIndex] : null;
-                const admCell = admNoIndex >= 0 ? row2[admNoIndex] : null;
-                const hasSubColText = row2.some((cell, idx) => idx > Math.max(nameIndex, admNoIndex, idIndex) && cell && typeof cell === "string");
-                
-                if (!nameCell && !admCell && hasSubColText) {
-                    subHeaders = row2;
-                    dataStartIndex = 2;
-                }
-            }
-
-            const startIndex = Math.max(nameIndex, admNoIndex, idIndex) + 1;
-            const nonSubjectCols = ["rank", "total", "%", "remark"];
-            const subjectHeaders = [];
-            const newSubjects = [...subjects];
-            
-            let currentSubjIndex = -1;
-            const maxLen = Math.max(headers.length, subHeaders ? subHeaders.length : 0);
-
-            for (let i = startIndex; i < maxLen; i++) {
-                const h = headers[i];
-                const sh = subHeaders ? subHeaders[i] : null;
-                
-                const lowerH = h && typeof h === "string" ? h.toLowerCase().trim() : "";
-                if (lowerH && nonSubjectCols.includes(lowerH)) {
-                    currentSubjIndex = -1; 
-                    continue;
-                }
-
-                if (h && typeof h === "string" && h.trim() !== "") {
-                    let sIndex = newSubjects.findIndex(s => s.name.toLowerCase() === h.toLowerCase().trim());
-                    if (sIndex === -1) {
-                        sIndex = newSubjects.length;
-                        newSubjects.push({ name: h.trim(), maxMark: 100, passMark: 40, subColumns: [] });
-                    }
-                    currentSubjIndex = sIndex;
-                }
-
-                if (currentSubjIndex !== -1) {
-                    if (sh && typeof sh === "string" && sh.trim() !== "") {
-                        const subj = newSubjects[currentSubjIndex];
-                        if (!subj.subColumns) subj.subColumns = [];
-                        let scIndex = subj.subColumns.findIndex(sc => sc.name.toLowerCase() === sh.toLowerCase().trim());
-                        if (scIndex === -1) {
-                            scIndex = subj.subColumns.length;
-                            subj.subColumns.push({ name: sh.trim(), maxMark: 100, passMark: 40 });
-                        }
-                        subjectHeaders.push({ index: i, subjIndex: currentSubjIndex, subColIndex: scIndex });
-                    } else {
-                        subjectHeaders.push({ index: i, subjIndex: currentSubjIndex, subColIndex: -1 });
-                    }
-                }
-            }
-
-            if (newSubjects.length > 0) {
-                setSubjects(newSubjects);
-            }
-
-            const newMarksData = { ...marksData };
+            const plan = buildExcelImportPlan(jsonData, subjects);
+            const dataRows = jsonData.slice(plan.dataStartIndex);
+            const nonEmptyRowCount = dataRows.filter(
+                (row) => Array.isArray(row) && row.some((cell) => cell !== undefined && cell !== null && String(cell).trim() !== "")
+            ).length;
 
             let currentAvailableStudents = [...availableStudents];
-            if (currentAvailableStudents.length === 0) {
+            let importResult = applyImportedRowsToMarksData(
+                dataRows,
+                currentAvailableStudents,
+                marksData,
+                plan
+            );
+
+            if (currentAvailableStudents.length === 0 || importResult.matchedStudentIds.length < nonEmptyRowCount) {
                 try {
                     const res = await fetch("/api/users?roles=Student&limit=5000");
-                    const data = await res.json();
-                    if (data.users) {
-                        currentAvailableStudents = data.users;
+                    const resData = await res.json();
+                    if (resData.users) {
+                        const mergedMap = new Map();
+                        currentAvailableStudents.forEach((s) => {
+                            if (s && s._id) mergedMap.set(String(s._id), s);
+                        });
+                        resData.users.forEach((u) => {
+                            if (!u || !u._id) return;
+                            const existing = mergedMap.get(String(u._id));
+                            mergedMap.set(
+                                String(u._id),
+                                existing
+                                    ? {
+                                          ...u,
+                                          ...existing,
+                                          studentSpecificField: {
+                                              ...u.studentSpecificField,
+                                              ...existing.studentSpecificField,
+                                          },
+                                      }
+                                    : u
+                            );
+                        });
+                        currentAvailableStudents = Array.from(mergedMap.values());
                         setAvailableStudents(currentAvailableStudents);
+                        importResult = applyImportedRowsToMarksData(
+                            dataRows,
+                            currentAvailableStudents,
+                            marksData,
+                            plan
+                        );
                     }
                 } catch (err) {
                     console.error("Failed to fetch all students", err);
                 }
             }
 
-            jsonData.slice(dataStartIndex).forEach(row => {
-                const rowAdmNo = admNoIndex >= 0 ? String(row[admNoIndex] || "").trim() : null;
-                const rowName = nameIndex >= 0 ? String(row[nameIndex] || "").trim() : null;
-                const rowId = idIndex >= 0 ? String(row[idIndex] || "").trim() : null;
-
-                const matchedStudent = currentAvailableStudents.find(s => 
-                    (rowId && String(s._id) === rowId) ||
-                    (rowAdmNo && String(s.admissionNumber || s.admissionNo || s.studentSpecificField?.admissionNumber) === rowAdmNo) ||
-                    (rowName && s.name.toLowerCase() === rowName.toLowerCase())
-                );
-
-                if (matchedStudent) {
-                    if (!newMarksData[matchedStudent._id]) {
-                        newMarksData[matchedStudent._id] = {};
-                    }
-                    subjectHeaders.forEach((sh) => {
-                        const val = row[sh.index];
-                        if (val !== undefined && val !== null && val !== "") {
-                            if (sh.subColIndex !== -1) {
-                                if (!newMarksData[matchedStudent._id][sh.subjIndex] || typeof newMarksData[matchedStudent._id][sh.subjIndex] !== "object") {
-                                    newMarksData[matchedStudent._id][sh.subjIndex] = {};
-                                }
-                                newMarksData[matchedStudent._id][sh.subjIndex][sh.subColIndex] = Number(val) || 0;
-                            } else {
-                                newMarksData[matchedStudent._id][sh.subjIndex] = Number(val) || 0;
-                            }
-                        }
-                    });
+            if (importResult.matchedStudentIds.length > 0) {
+                if (plan.newSubjects.length > 0) {
+                    setSubjects(plan.newSubjects);
                 }
-            });
-
-            setMarksData(newMarksData);
-            
-            const matchedIds = Object.keys(newMarksData);
-            if (matchedIds.length > 0) {
-                 const newSelected = [...new Set([...selectedStudentIds, ...matchedIds])];
-                 setSelectedStudentIds(newSelected);
-                 const pickedStudents = currentAvailableStudents.filter(s => newSelected.includes(s._id));
-                 setStudents(pickedStudents);
-                 setExamReady(true);
-                 toast.success(`Marks loaded! Matched ${matchedIds.length} student(s).`);
+                setMarksData(importResult.newMarksData);
+                const newSelected = [...new Set([...selectedStudentIds, ...importResult.matchedStudentIds])];
+                setSelectedStudentIds(newSelected);
+                const studentMap = new Map();
+                students.forEach((s) => {
+                    if (s && s._id) studentMap.set(String(s._id), s);
+                });
+                currentAvailableStudents.forEach((s) => {
+                    if (s && s._id && newSelected.includes(s._id)) {
+                        const existing = studentMap.get(String(s._id));
+                        studentMap.set(String(s._id), existing ? { ...s, ...existing } : s);
+                    }
+                });
+                setStudents(Array.from(studentMap.values()));
+                setExamReady(true);
+                toast.success(`Marks loaded! Matched ${importResult.matchedStudentIds.length} student(s).`);
             } else {
-                 toast.error("No students could be matched from the file. Please check Admission No, ID, or Name.");
+                toast.error("No students could be matched from the file. Please check Admission No, ID, or Name.");
             }
         } catch (error) {
             console.error(error);
@@ -529,6 +543,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         setSelectedSubjectIndex(null);
         setResultType("class-wise");
         setSelectedStudentForIndividual("");
+        setSelectedSubjectForResult("");
         setIsAddingNewExam(false);
     };
 
@@ -572,7 +587,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             setEditingSubjectIndex(index);
             setSubjectForm({
                 ...subjects[index],
-                subColumns: (subjects[index].subColumns || []).map(sc => ({ ...sc })),
+                subColumns: prepareSubColumnsForEdit(subjects[index].subColumns),
             });
         } else {
             setEditingSubjectIndex(null);
@@ -607,31 +622,25 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                 return;
             }
         }
-        const finalSubject = hasSubs
-            ? {
-                ...subjectForm,
-                subColumns: subjectForm.subColumns.map(sc => ({
-                    ...sc,
-                    maxMark: Number(sc.maxMark),
-                    passMark: Number(sc.passMark),
-                })),
-                maxMark: subjectForm.subColumns.reduce((s, sc) => s + (Number(sc.maxMark) || 0), 0),
-                passMark: subjectForm.subColumns.reduce((s, sc) => s + (Number(sc.passMark) || 0), 0),
-              }
-            : {
-                ...subjectForm,
-                maxMark: Number(subjectForm.maxMark),
-                passMark: Number(subjectForm.passMark),
-              };
+
+        const { formSubColumns, finalSubject } = buildSavedSubject(subjectForm);
+        const targetIndex = editingSubjectIndex;
+        const hadSubsBefore = targetIndex !== null && (subjects[targetIndex]?.subColumns || []).length > 0;
+
         setSubjects(prev => {
             const updated = [...prev];
-            if (editingSubjectIndex !== null) {
-                updated[editingSubjectIndex] = finalSubject;
+            if (targetIndex !== null) {
+                updated[targetIndex] = finalSubject;
             } else {
                 updated.push(finalSubject);
             }
             return updated;
         });
+        if (targetIndex !== null) {
+            setMarksData(prev =>
+                remapMarksOnSubjectEdit(prev, targetIndex, formSubColumns, hadSubsBefore)
+            );
+        }
         setIsSubjectDialogOpen(false);
     };
 
@@ -739,7 +748,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             });
 
             const percentage = maxTotal > 0 ? ((total / maxTotal) * 100).toFixed(1) : "0.0";
-            let remark = hasFailed ? "Fail" : "Pass";
+            let remark = hasFailed ? "Failed" : "Passed";
             if (gradingScale?.length > 0) {
                 const matched = gradingScale.find(
                     g => g.min !== "" && g.max !== "" && Number(percentage) >= Number(g.min) && Number(percentage) <= Number(g.max)
@@ -1161,9 +1170,14 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         }
     };
 
+    const subjectWiseResult = computeSubjectWiseResultStats(resultExam, selectedSubjectForResult);
+
     const handlePrint = useReactToPrint({
         contentRef: printRef,
-        documentTitle: `${resultExam?.examName || examName} — Result`,
+        documentTitle:
+            showResult && resultType === "subject-wise" && subjectWiseResult.subject?.name
+                ? `${resultExam?.examName || examName} — ${subjectWiseResult.subject.name} Result`
+                : `${resultExam?.examName || examName} — Result`,
     });
 
     const handleExportToExcel = async () => {
@@ -1181,8 +1195,10 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             });
 
             const wb = XLSX.utils.table_to_book(clonedTable, { sheet: "Sheet1" });
-            const fileName = showResult 
-                ? `${resultExam?.examName || "Result"}.xlsx`
+            const fileName = showResult
+                ? resultType === "subject-wise" && subjectWiseResult.subject?.name
+                    ? `${resultExam?.examName || "Result"}_${subjectWiseResult.subject.name}.xlsx`
+                    : `${resultExam?.examName || "Result"}.xlsx`
                 : `${examName || "MarkEntry"}.xlsx`;
             XLSX.writeFile(wb, fileName);
         } catch (error) {
@@ -1230,7 +1246,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             });
 
             const percentage = maxTotal > 0 ? ((total / maxTotal) * 100).toFixed(1) : "0.0";
-            let remark = hasFailed ? "Fail" : "Pass";
+            let remark = hasFailed ? "Failed" : "Passed";
             if (exam.gradingScale?.length > 0) {
                 const matched = exam.gradingScale.find(g => Number(percentage) >= g.min && Number(percentage) <= g.max);
                 if (matched) remark = matched.remark;
@@ -1317,7 +1333,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     };
 
     const getTotalRemarkDisplay = (remark) => {
-        if (remark === "Pass") {
+        if (remark === "Pass" || remark === "Passed") {
             return {
                 text: "Passed",
                 textClass: "text-green-600 dark:text-green-400 print:text-green-700",
@@ -1334,6 +1350,38 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             textClass: "text-blue-600 dark:text-blue-400 print:text-blue-700",
         };
     };
+
+    const renderResultPrintHeader = (subjectTitle = "") => (
+        <div className="hidden print:block mb-4">
+            <div className="flex items-center justify-between px-6 py-4 border-b-2 border-gray-300">
+                <div className="flex items-center gap-4">
+                    {institutionData?.logo?.url && (
+                        <img src={institutionData.logo.url} alt="Logo" className="w-16 h-16 object-contain" />
+                    )}
+                    <div>
+                        <h1 className="text-xl font-bold text-gray-900">{renderInstitutionName(institutionData?.name || institutionName)}</h1>
+                        {institutionData?.tagline && <p className="text-sm text-gray-600 italic">{institutionData.tagline}</p>}
+                    </div>
+                </div>
+                <div className="text-right text-xs text-gray-600 space-y-0.5">
+                    {institutionData?.address && <p>{institutionData.address}</p>}
+                    {institutionData?.contact?.primaryPhone && <p>Phone: {institutionData.contact.primaryPhone}{institutionData?.contact?.secondaryPhone ? `, ${institutionData.contact.secondaryPhone}` : ""}</p>}
+                    {institutionData?.contact?.email && <p>Email: {institutionData.contact.email}</p>}
+                </div>
+            </div>
+            <div className="bg-black text-white text-center py-1.5">
+                <h2 className="text-base font-semibold">Result</h2>
+            </div>
+            {(resultExam?.examName || subjectTitle) && (
+                <div className="bg-gray-100 text-center py-1 border-b border-gray-300">
+                    <p className="text-sm font-medium text-gray-700">
+                        {resultExam?.examName}
+                        {subjectTitle ? ` — ${subjectTitle}` : ""}
+                    </p>
+                </div>
+            )}
+        </div>
+    );
 
     const renderInstitutionName = (rawName) => {
         const name = String(rawName || "INSTITUTION").replace(/\s+/g, " ").trim();
@@ -1450,6 +1498,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 setResultExam(null);
                                                 setResultType("class-wise");
                                                 setSelectedStudentForIndividual("");
+                                                setSelectedSubjectForResult("");
                                                 setPreserveUnselectedExamStudents(false);
                                             }
                                         }}
@@ -1518,6 +1567,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 setResultExam(null);
                                                 setResultType("class-wise");
                                                 setSelectedStudentForIndividual("");
+                                                setSelectedSubjectForResult("");
                                                 setPreserveUnselectedExamStudents(false);
                                             }
                                         }}
@@ -1621,6 +1671,18 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                             {selectedExam && (
                                                 <>
                                                     <Button
+                                                        type="button"
+                                                        size="icon"
+                                                        variant="outline"
+                                                        className="h-9 w-9 shrink-0 border border-input bg-background text-muted-foreground hover:text-foreground"
+                                                        onClick={() => fileInputRef.current?.click()}
+                                                        disabled={!examName.trim()}
+                                                        title="Import from Excel"
+                                                        aria-label="Import from Excel"
+                                                    >
+                                                        <FileSpreadsheet className="w-4 h-4" />
+                                                    </Button>
+                                                    <Button
                                                         size="icon" variant={selectedExam.isVisibleToTeachers !== false ? "outline" : "secondary"} className={`h-9 w-9 shrink-0 border ${selectedExam.isVisibleToTeachers !== false ? 'border-input bg-background text-muted-foreground hover:text-foreground' : 'text-muted-foreground'}`}
                                                         onClick={handleToggleVisibility}
                                                         title={selectedExam.isVisibleToTeachers !== false ? "Hide Results from Teachers" : "Show Results to Teachers"}
@@ -1643,8 +1705,8 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                         </div>
                     )
                 ) : (
-                    // Result View Controls: mode, exam name, result type, select student
-                    <div className={`grid grid-cols-2 gap-3 items-end ${resultType === "individual" ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
+                    // Result View Controls: mode, exam name, result type, select student / subject
+                    <div className={`grid grid-cols-2 gap-3 items-end ${resultType === "individual" || resultType === "subject-wise" ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
                         {/* Mode */}
                         <div className="col-span-1 order-1 md:order-1">
                             <label className="text-sm font-medium mb-1 block">Mode</label>
@@ -1656,6 +1718,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         setResultExam(null);
                                         setResultType("class-wise");
                                         setSelectedStudentForIndividual("");
+                                        setSelectedSubjectForResult("");
                                     }
                                 }}
                             >
@@ -1675,12 +1738,14 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                 value={resultExam ? resultType : ""}
                                 onValueChange={val => {
                                     setResultType(val);
-                                    if (val === "class-wise") setSelectedStudentForIndividual("");
+                                    if (val !== "individual") setSelectedStudentForIndividual("");
+                                    if (val !== "subject-wise") setSelectedSubjectForResult("");
                                 }}
                             >
                                 <SelectTrigger><SelectValue placeholder="Type..." /></SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="class-wise">Class Wise</SelectItem>
+                                    <SelectItem value="subject-wise">Subject Wise</SelectItem>
                                     <SelectItem value="individual">Individual</SelectItem>
                                 </SelectContent>
                             </Select>
@@ -1700,6 +1765,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                     }
                                     setResultType("class-wise");
                                     setSelectedStudentForIndividual("");
+                                    setSelectedSubjectForResult("");
                                 }}
                             >
                                 <SelectTrigger><SelectValue placeholder="Select exam..." /></SelectTrigger>
@@ -1726,20 +1792,46 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                 />
                             </div>
                         )}
+
+                        {/* Select Subject */}
+                        {resultType === "subject-wise" && (
+                            <div className="col-span-2 md:col-span-1 order-4 md:order-4">
+                                <label className="text-sm font-medium mb-1 block">Select Subject</label>
+                                <Select
+                                    disabled={!resultExam || (resultExam.subjects || []).length === 0}
+                                    value={selectedSubjectForResult}
+                                    onValueChange={setSelectedSubjectForResult}
+                                >
+                                    <SelectTrigger><SelectValue placeholder="Select subject..." /></SelectTrigger>
+                                    <SelectContent>
+                                        {(resultExam?.subjects || []).map((subj, i) => {
+                                            const subjName = typeof subj === "string" ? subj : (subj.name || `Subject ${i + 1}`);
+                                            return (
+                                                <SelectItem key={i} value={String(i)}>
+                                                    {subjName}
+                                                </SelectItem>
+                                            );
+                                        })}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
                     </div>
                 )}
 
                 {/* Extras/Secondary line for adding new exam or result configuration */}
+                {!showResult && activeRole !== "Teacher" && (
+                    <input
+                        type="file"
+                        accept=".xlsx, .xls, .csv"
+                        className="hidden"
+                        ref={fileInputRef}
+                        onChange={handleFileUpload}
+                    />
+                )}
                 {/* 1. Add New Exam Extra Inputs (College Admin in Mark Entry mode) */}
                 {!showResult && activeRole !== "Teacher" && isAddingNewExam && (
                     <div className="flex flex-col sm:flex-row gap-3 items-center justify-end p-3 bg-muted/10 border border-dashed rounded-lg">
-                        <input
-                            type="file"
-                            accept=".xlsx, .xls, .csv"
-                            className="hidden"
-                            ref={fileInputRef}
-                            onChange={handleFileUpload}
-                        />
                         <Button
                             variant="outline"
                             onClick={() => fileInputRef.current?.click()}
@@ -1797,6 +1889,10 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         variant="outline"
                                         className="h-8 py-0 border-green-200 bg-green-50 text-green-700 hover:bg-green-100"
                                         onClick={handleExportToExcel}
+                                        disabled={
+                                            (resultType === "subject-wise" && !subjectWiseResult.subject) ||
+                                            (resultType === "individual" && !selectedStudentForIndividual)
+                                        }
                                     >
                                         <FileSpreadsheet className="w-3.5 h-3.5 sm:mr-1.5" />
                                         <span className="hidden sm:inline">Excel</span>
@@ -1807,6 +1903,10 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                     variant="default"
                                     className="h-8 py-0 bg-black text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90 border-0 btn-print"
                                     onClick={handlePrint}
+                                    disabled={
+                                        (resultType === "subject-wise" && !subjectWiseResult.subject) ||
+                                        (resultType === "individual" && !selectedStudentForIndividual)
+                                    }
                                 >
                                     <Printer className="w-3.5 h-3.5 sm:mr-1.5" />
                                     <span className="hidden sm:inline">Print</span>
@@ -1860,33 +1960,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                     {resultExam ? (
                         resultType === "class-wise" ? (
                             <div ref={printRef} className="p-0 sm:p-4 bg-white dark:bg-transparent print:p-0">
-                                {/* PDF/Print Header */}
-                                <div className="hidden print:block mb-4">
-                                    <div className="flex items-center justify-between px-6 py-4 border-b-2 border-gray-300">
-                                        <div className="flex items-center gap-4">
-                                            {institutionData?.logo?.url && (
-                                                <img src={institutionData.logo.url} alt="Logo" className="w-16 h-16 object-contain" />
-                                            )}
-                                            <div>
-                                                <h1 className="text-xl font-bold text-gray-900">{renderInstitutionName(institutionData?.name || institutionName)}</h1>
-                                                {institutionData?.tagline && <p className="text-sm text-gray-600 italic">{institutionData.tagline}</p>}
-                                            </div>
-                                        </div>
-                                        <div className="text-right text-xs text-gray-600 space-y-0.5">
-                                            {institutionData?.address && <p>{institutionData.address}</p>}
-                                            {institutionData?.contact?.primaryPhone && <p>Phone: {institutionData.contact.primaryPhone}{institutionData?.contact?.secondaryPhone ? `, ${institutionData.contact.secondaryPhone}` : ""}</p>}
-                                            {institutionData?.contact?.email && <p>Email: {institutionData.contact.email}</p>}
-                                        </div>
-                                    </div>
-                                    <div className="bg-black text-white text-center py-1.5">
-                                        <h2 className="text-base font-semibold">Result</h2>
-                                    </div>
-                                    {resultExam?.examName && (
-                                        <div className="bg-gray-100 text-center py-1 border-b border-gray-300">
-                                            <p className="text-sm font-medium text-gray-700">{resultExam.examName}</p>
-                                        </div>
-                                    )}
-                                </div>
+                                {renderResultPrintHeader()}
 
                                 <div className="overflow-auto max-h-[68dvh] md:max-h-[max(320px,calc(100dvh-19rem))] sm:rounded sm:border print:border-none print:overflow-visible print:max-h-none">
                                     <table className="w-full text-sm border-separate border-spacing-0 [&_thead>tr:first-child>th:last-child]:border-r-0 [&_tbody>tr>td:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0 print:border-collapse">
@@ -1987,7 +2061,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     })}
                                                     <td className="p-2 text-center font-bold border-r border-b text-blue-700 dark:text-blue-300 print:text-black">{stat.total}</td>
                                                     <td className="p-2 text-center font-bold border-r border-b text-green-700 dark:text-green-300 print:text-black">{stat.percentage}%</td>
-                                                    <td className={`p-2 text-center font-bold border-r border-b ${stat.remark === "Pass" ? "text-green-600 print:text-green-700" : stat.remark === "Fail" || stat.remark === "Failed" ? "text-red-600 print:text-red-700" : "text-blue-600 print:text-blue-700"}`}>
+                                                    <td className={`p-2 text-center font-bold border-r border-b ${stat.remark === "Pass" || stat.remark === "Passed" ? "text-green-600 print:text-green-700" : stat.remark === "Fail" || stat.remark === "Failed" ? "text-red-600 print:text-red-700" : "text-blue-600 print:text-blue-700"}`}>
                                                         {stat.remark === "Pass" ? "Passed" : stat.remark === "Fail" ? "Failed" : stat.remark}
                                                     </td>
                                                 </tr>
@@ -2007,11 +2081,118 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                     }
                                 `}</style>
                             </div>
+                        ) : resultType === "subject-wise" ? (
+                            subjectWiseResult.subject ? (() => {
+                                const subj = subjectWiseResult.subject;
+                                const scs = subj.subColumns || [];
+                                const hasSubCols = scs.length > 0;
+                                return (
+                                    <div ref={printRef} className="p-0 sm:p-4 bg-white dark:bg-transparent print:p-0">
+                                        {renderResultPrintHeader(subj.name)}
+
+                                        <div className="overflow-auto max-h-[68dvh] md:max-h-[max(320px,calc(100dvh-19rem))] sm:rounded sm:border print:border-none print:overflow-visible print:max-h-none">
+                                            <table className="w-full text-sm border-separate border-spacing-0 [&_thead>tr:first-child>th:last-child]:border-r-0 [&_tbody>tr>td:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0 print:border-collapse">
+                                                <thead className="sticky top-0 z-10 bg-muted print:static print:bg-gray-100">
+                                                    <tr>
+                                                        <th className="p-3 text-center border-r border-b bg-muted font-bold" rowSpan={hasSubCols ? 2 : 1}>Rank</th>
+                                                        <th className="p-3 text-left border-r border-b bg-muted font-bold w-20" rowSpan={hasSubCols ? 2 : 1}>Adm. No</th>
+                                                        <th className="p-3 text-left border-r border-b bg-muted font-bold" rowSpan={hasSubCols ? 2 : 1}>Student</th>
+                                                        {hasSubCols ? (
+                                                            <th colSpan={scs.length + 1} className="p-2 text-center border-r border-b font-bold bg-muted">
+                                                                {subj.name}
+                                                            </th>
+                                                        ) : (
+                                                            <th className="p-3 text-center border-r border-b bg-muted font-bold">
+                                                                {subj.name}
+                                                                {subj.maxMark && <div className="text-[10px] font-normal opacity-70">Max: {subj.maxMark}</div>}
+                                                            </th>
+                                                        )}
+                                                        <th className="p-3 text-center border-r border-b font-bold bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-200 print:text-black" rowSpan={hasSubCols ? 2 : 1}>%</th>
+                                                        <th className="p-3 text-center border-r border-b font-bold bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 print:text-black" rowSpan={hasSubCols ? 2 : 1}>Remark</th>
+                                                    </tr>
+                                                    {hasSubCols && (
+                                                        <tr>
+                                                            {scs.map((sc, j) => (
+                                                                <th key={j} className="p-2 text-center border-r border-b bg-muted font-bold text-xs">
+                                                                    <div>{sc.name}</div>
+                                                                    <div className="text-[9px] font-normal opacity-70">({sc.passMark}/{sc.maxMark})</div>
+                                                                </th>
+                                                            ))}
+                                                            <th className="p-2 text-center border-r border-b font-bold text-xs bg-blue-50 dark:bg-blue-950 text-foreground">Total</th>
+                                                        </tr>
+                                                    )}
+                                                </thead>
+                                                <tbody>
+                                                    {subjectWiseResult.rows.map(row => (
+                                                        <tr
+                                                            key={row.studentId}
+                                                            className={`${row.rank === 1
+                                                                ? "bg-yellow-50 dark:bg-yellow-950/30"
+                                                                : row.rank === 2
+                                                                    ? "bg-slate-50 dark:bg-slate-800/30"
+                                                                    : row.rank === 3
+                                                                        ? "bg-orange-50 dark:bg-orange-950/30"
+                                                                        : "hover:bg-muted/30"
+                                                                }`}
+                                                        >
+                                                            <td className="p-2 text-center font-bold text-lg border-r border-b">
+                                                                {row.rank === 1 ? "🥇" : row.rank === 2 ? "🥈" : row.rank === 3 ? "🥉" : (row.rank ?? "-")}
+                                                            </td>
+                                                            <td className="p-2 font-medium border-r border-b">{row.studentId}</td>
+                                                            <td className="p-2 font-medium border-r border-b">{row.studentName}</td>
+                                                            {hasSubCols ? (
+                                                                <>
+                                                                    {row.subColumnValues.map((scVal, j) => (
+                                                                        <td key={j} className={`p-2 text-center border-r border-b ${scVal.isFailed ? "text-red-600 font-bold" : ""}`}>
+                                                                            {scVal.value}
+                                                                        </td>
+                                                                    ))}
+                                                                    <td className="p-2 text-center font-semibold text-blue-800 dark:text-blue-300 bg-blue-50/30 dark:bg-blue-950/30 border-r border-b">
+                                                                        {row.displayMark}
+                                                                    </td>
+                                                                </>
+                                                            ) : (
+                                                                <td className={`p-2 text-center border-r border-b ${row.isFailed ? "text-red-600 font-bold" : ""}`}>
+                                                                    {row.displayMark}
+                                                                </td>
+                                                            )}
+                                                            <td className="p-2 text-center font-bold border-r border-b text-green-700 dark:text-green-300 print:text-black">
+                                                                {row.percentage !== null ? `${row.percentage}%` : "-"}
+                                                            </td>
+                                                            <td className={`p-2 text-center font-bold border-r border-b ${row.remark === "Passed" ? "text-green-600 print:text-green-700" : row.remark === "Failed" ? "text-red-600 print:text-red-700" : "text-muted-foreground"}`}>
+                                                                {row.remark}
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+
+                                        <style jsx global>{`
+                                            @media print {
+                                                @page { size: auto; margin: 10mm; }
+                                                html, body { width: 100% !important; max-width: 100% !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; background: white !important; overflow: visible !important; }
+                                                * { overflow: visible !important; -webkit-overflow-scrolling: auto !important; }
+                                                table { width: 100% !important; border-collapse: collapse !important; border-spacing: 0 !important; font-size: 9pt !important; }
+                                                th, td { border: 0.5pt solid black !important; padding: 3px 6px !important; line-height: 1.2 !important; background-color: transparent !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; white-space: normal !important; word-break: break-word !important; }
+                                                tr { break-inside: avoid; }
+                                            }
+                                        `}</style>
+                                    </div>
+                                );
+                            })() : (
+                                <div className="py-20 text-center text-muted-foreground w-full">
+                                    Please select a subject from the dropdown to view its results.
+                                </div>
+                            )
                         ) : (
                             <div ref={printRef} className="p-2 sm:p-8 bg-white dark:bg-transparent flex justify-center">
                                 {selectedStudentForIndividual ? (
                                     (() => {
-                                        const stat = resultViewStats.find(s => s.studentId === selectedStudentForIndividual);
+                                        const { stat, prevStudent, nextStudent } = getAdjacentResultStudents(
+                                            resultViewStats,
+                                            selectedStudentForIndividual
+                                        );
                                         if (!stat) return <div>Student not found.</div>;
 
                                         // Collect all unique sub-column names for this exam
@@ -2029,11 +2210,25 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         const totalRemark = getTotalRemarkDisplay(stat.remark);
 
                                         return (
-                                            <div
-                                                ref={individualCardRef}
-                                                data-individual-card="true"
-                                                className="border-2 border-slate-200 dark:border-border rounded-xl p-4 sm:p-8 w-full max-w-3xl shadow-lg bg-white dark:bg-slate-950 relative print-poster"
-                                            >
+                                            <div className="w-full flex items-center justify-center gap-1.5 sm:gap-4 print:block">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="icon"
+                                                    onClick={() => prevStudent && setSelectedStudentForIndividual(prevStudent.studentId)}
+                                                    disabled={!prevStudent}
+                                                    title={prevStudent ? `Previous: ${prevStudent.studentName} (Rank ${prevStudent.rank})` : "No previous result"}
+                                                    aria-label="Previous result"
+                                                    className="h-8 w-8 sm:h-10 sm:w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
+                                                >
+                                                    <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                </Button>
+
+                                                <div
+                                                    ref={individualCardRef}
+                                                    data-individual-card="true"
+                                                    className="flex-1 min-w-0 border-2 border-slate-200 dark:border-border rounded-xl p-4 sm:p-8 w-full max-w-3xl shadow-lg bg-white dark:bg-slate-950 relative print-poster"
+                                                >
                                                 <div className="text-center mb-6 border-b pb-4">
                                                     <div className="flex items-center justify-center gap-3 mb-2">
                                                         {institutionData?.logo?.url && (
@@ -2242,6 +2437,20 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                         .print-poster { width: 100% !important; max-width: 100% !important; height: auto !important; page-break-inside: avoid; break-inside: avoid; page-break-after: avoid; page-break-before: avoid; box-shadow: none !important; border: 2px solid #e2e8f0 !important; margin: 0 !important; padding: 16px !important; }
                                                     }
                                                 `}</style>
+                                                </div>
+
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="icon"
+                                                    onClick={() => nextStudent && setSelectedStudentForIndividual(nextStudent.studentId)}
+                                                    disabled={!nextStudent}
+                                                    title={nextStudent ? `Next: ${nextStudent.studentName} (Rank ${nextStudent.rank})` : "No next result"}
+                                                    aria-label="Next result"
+                                                    className="h-8 w-8 sm:h-10 sm:w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
+                                                >
+                                                    <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                </Button>
                                             </div>
                                         );
                                     })()
@@ -2443,7 +2652,9 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 <td className="p-2 text-center font-semibold text-blue-700 dark:text-blue-300 border-r border-b">{stat?.total ?? 0}</td>
                                                 <td className="p-2 text-center font-semibold text-green-700 dark:text-green-300 border-r border-b">{stat?.percentage ?? 0}%</td>
                                                 <td className="p-2 text-center font-semibold text-yellow-700 dark:text-yellow-300 border-r border-b">{stat?.rank ?? "-"}</td>
-                                                <td className={`p-2 text-center font-bold border-r border-b ${stat?.remark === "Pass" ? "text-green-600" : stat?.remark === "Fail" ? "text-red-600" : "text-blue-600"}`}>{stat?.remark ?? "-"}</td>
+                                                <td className={`p-2 text-center font-bold border-r border-b ${stat?.remark === "Passed" || stat?.remark === "Pass" ? "text-green-600" : stat?.remark === "Failed" || stat?.remark === "Fail" ? "text-red-600" : "text-blue-600"}`}>
+                                                    {stat?.remark === "Pass" ? "Passed" : stat?.remark === "Fail" ? "Failed" : (stat?.remark ?? "-")}
+                                                </td>
                                             </tr>
                                         );
                                     })}
@@ -2640,47 +2851,16 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         Delete
                                     </Button>
                                 </AlertDialogTrigger>
-                                <AlertDialogContent className="sm:max-w-md flex flex-col p-0 gap-0 overflow-hidden rounded-2xl [&>button.absolute]:hidden border shadow-2xl">
-                                    <AlertDialogHeader className="flex flex-row items-center gap-3 mx-0 px-5 py-4 border-b space-y-0 bg-destructive/5 dark:bg-destructive/10 sticky top-0 z-20 backdrop-blur-md shrink-0 text-left">
-                                        <div className="p-2 rounded-lg bg-destructive/10 shrink-0 text-destructive">
-                                            <AlertTriangle className="h-5 w-5" />
-                                        </div>
-                                        <div className="flex-1 text-left space-y-0.5 min-w-0">
-                                            <AlertDialogTitle className="text-lg font-bold m-0 text-destructive">
-                                                Delete Subject?
-                                            </AlertDialogTitle>
-                                            <AlertDialogDescription className="m-0 text-xs text-muted-foreground pt-0.5">
-                                                This action cannot be undone
-                                            </AlertDialogDescription>
-                                        </div>
-                                        <AlertDialogCancel asChild>
-                                            <button
-                                                type="button"
-                                                className="p-1.5 -mr-1.5 ml-1 rounded-lg border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground focus:outline-none cursor-pointer shrink-0"
-                                                aria-label="Close"
-                                            >
-                                                <X className="h-5 w-5" />
-                                            </button>
-                                        </AlertDialogCancel>
-                                    </AlertDialogHeader>
-                                    <div className="p-5 text-sm text-muted-foreground leading-relaxed">
-                                        Are you sure you want to delete <strong className="text-foreground">{subjectForm.name || "this subject"}</strong>?
-                                        All marks for this subject will be permanently removed.
-                                    </div>
-                                    <AlertDialogFooter className="px-5 py-3.5 border-t bg-muted/20 flex flex-row items-center justify-end gap-2 w-full">
-                                        <AlertDialogCancel className="h-9 px-4 text-xs mt-0">Cancel</AlertDialogCancel>
-                                        <AlertDialogAction
-                                            onClick={() => {
-                                                const idxToRemove = editingSubjectIndex;
-                                                setIsSubjectDialogOpen(false);
-                                                confirmRemoveSubject(idxToRemove);
-                                            }}
-                                            className="h-9 px-4 text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                                        >
-                                            Confirm Delete
-                                        </AlertDialogAction>
-                                    </AlertDialogFooter>
-                                </AlertDialogContent>
+                                <SubjectDeleteAlertContent
+                                    subjectName={subjectForm.name}
+                                    description="All marks for this subject will be permanently removed."
+                                    confirmLabel="Confirm Delete"
+                                    onConfirm={() => {
+                                        const idxToRemove = editingSubjectIndex;
+                                        setIsSubjectDialogOpen(false);
+                                        confirmRemoveSubject(idxToRemove);
+                                    }}
+                                />
                             </AlertDialog>
                         ) : <div />}
                         <div className="flex items-center gap-2">
@@ -2857,21 +3037,13 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                 open={subjectToDeleteIndex !== null}
                 onOpenChange={open => !open && setSubjectToDeleteIndex(null)}
             >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>Delete Subject?</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            Are you sure you want to remove <strong>{subjects[subjectToDeleteIndex]?.name || "this subject"}</strong>?
-                            This will clear all marks entered for this subject.
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel onClick={() => setSubjectToDeleteIndex(null)}>Cancel</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => confirmRemoveSubject()} className="bg-red-500 hover:bg-red-600">
-                            Delete Column
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
+                <SubjectDeleteAlertContent
+                    subjectName={subjects[subjectToDeleteIndex]?.name}
+                    description="This will clear all marks entered for this subject."
+                    confirmLabel="Delete Column"
+                    onCancel={() => setSubjectToDeleteIndex(null)}
+                    onConfirm={() => confirmRemoveSubject()}
+                />
             </AlertDialog>
         </div>
     );
