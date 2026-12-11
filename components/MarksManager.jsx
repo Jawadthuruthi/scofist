@@ -11,7 +11,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Trash2, Save, Plus, Printer, Trophy, Edit, Settings, X, User, Check, ChevronsUpDown, Search, FileSpreadsheet, Lock, Unlock, Eye, EyeOff, AlertTriangle, Loader2, Download, ChevronLeft, ChevronRight } from "lucide-react";
+import { Trash2, Save, Plus, Printer, Trophy, Edit, Settings, X, User, Check, Minus, ChevronsUpDown, Search, FileSpreadsheet, Lock, Unlock, Eye, EyeOff, AlertTriangle, Loader2, Download, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { sortClasses } from "@/lib/utils";
 import {
@@ -28,6 +28,14 @@ import {
     resolveSwipeNavigationDirection,
 } from "@/lib/marksResultNavigation";
 import { computeSubjectWiseResultStats } from "@/lib/marksSubjectWiseResult";
+import { getSelectAllState, toggleSelectAllValues } from "@/lib/marksMultiSelect";
+import {
+    hasEnteredMark,
+    evaluateSingleSubjectResult,
+    evaluateStudentSubjects,
+    resolveExamRemark,
+    filterPopulatedSubjects,
+} from "@/lib/marksResults";
 import Cookies from "js-cookie";
 import { useReactToPrint } from "react-to-print";
 import { ComboBox } from "@/components/ui/combobox";
@@ -54,7 +62,7 @@ import {
 } from "@/components/ui/dialog";
 
 // ─── Multi-Select Dropdown ────────────────────────────────────────────────────
-function MultiSelect({ options = [], selected = [], onChange, placeholder = "Select...", disabled = false }) {
+function MultiSelect({ options = [], selected = [], onChange, placeholder = "Select...", disabled = false, showSelectAll = false }) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
     const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -68,17 +76,38 @@ function MultiSelect({ options = [], selected = [], onChange, placeholder = "Sel
     }, [focusedIndex]);
 
     useEffect(() => {
-        const handleClick = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+        const handleClick = (e) => {
+            if (ref.current && !ref.current.contains(e.target)) {
+                setOpen(false);
+                setFocusedIndex(-1);
+            }
+        };
         document.addEventListener("mousedown", handleClick);
         return () => document.removeEventListener("mousedown", handleClick);
     }, []);
 
     const filtered = options.filter(o => o.label.toLowerCase().includes(search.toLowerCase()));
-    const selectedLabels = options.filter(o => selected.includes(o.value)).map(o => o.label);
+    const selectedSet = new Set(selected);
+    const selectedLabels = options.filter(o => selectedSet.has(o.value)).map(o => o.label);
+    const hasSelectAll = showSelectAll && filtered.length > 0;
+    const selectAllOffset = hasSelectAll ? 1 : 0;
+    const totalNavigable = filtered.length + selectAllOffset;
+    const { allSelected, someSelected } = getSelectAllState(filtered, selected);
 
     const toggle = (value) => {
-        if (selected.includes(value)) onChange(selected.filter(v => v !== value));
+        if (selectedSet.has(value)) onChange(selected.filter(v => v !== value));
         else onChange([...selected, value]);
+    };
+
+    const handleSelectAll = () => {
+        onChange(
+            toggleSelectAllValues({
+                options,
+                filteredOptions: filtered,
+                selected,
+                hasSearch: search.length > 0,
+            })
+        );
     };
 
     return (
@@ -86,7 +115,12 @@ function MultiSelect({ options = [], selected = [], onChange, placeholder = "Sel
             <button
                 type="button"
                 disabled={disabled}
-                onClick={() => setOpen(o => !o)}
+                onClick={() => {
+                    setOpen(o => {
+                        if (o) setFocusedIndex(-1);
+                        return !o;
+                    });
+                }}
                 className={`flex items-center justify-between w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed min-h-9 ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-accent/30"}`}
             >
                 <span className={`truncate flex-1 text-left ${selectedLabels.length === 0 ? "text-muted-foreground" : ""}`}>
@@ -114,40 +148,81 @@ function MultiSelect({ options = [], selected = [], onChange, placeholder = "Sel
                             onKeyDown={e => {
                                 if (e.key === "ArrowDown") {
                                     e.preventDefault();
-                                    setFocusedIndex(prev => prev < filtered.length - 1 ? prev + 1 : prev);
+                                    setFocusedIndex(prev => prev < totalNavigable - 1 ? prev + 1 : prev);
                                 } else if (e.key === "ArrowUp") {
                                     e.preventDefault();
                                     setFocusedIndex(prev => prev > 0 ? prev - 1 : -1);
                                 } else if (e.key === "Enter") {
                                     e.preventDefault();
-                                    if (focusedIndex >= 0 && focusedIndex < filtered.length) {
-                                        toggle(filtered[focusedIndex].value);
+                                    if (hasSelectAll && focusedIndex === 0) {
+                                        handleSelectAll();
+                                    } else if (focusedIndex >= selectAllOffset && focusedIndex < totalNavigable) {
+                                        toggle(filtered[focusedIndex - selectAllOffset].value);
                                     }
                                 } else if (e.key === "Escape") {
                                     setOpen(false);
+                                    setFocusedIndex(-1);
                                 }
                             }}
                         />
-                        {search && <button onClick={() => setSearch("")}><X className="h-3 w-3 text-muted-foreground" /></button>}
+                        {search && <button type="button" onClick={() => setSearch("")}><X className="h-3 w-3 text-muted-foreground" /></button>}
                     </div>
                     <div className="max-h-52 overflow-y-auto py-1">
                         {filtered.length === 0 ? (
                             <div className="py-6 text-center text-xs text-muted-foreground">No results</div>
-                        ) : filtered.map((o, index) => (
-                            <button
-                                id={`marks-multiselect-option-${index}`}
-                                key={o.value}
-                                type="button"
-                                className={`flex items-center gap-2 w-full px-3 py-1.5 text-sm rounded-sm transition-colors ${focusedIndex === index ? "bg-accent" : "hover:bg-accent"}`}
-                                onClick={() => toggle(o.value)}
-                                onMouseEnter={() => setFocusedIndex(index)}
-                            >
-                                <div className={`h-4 w-4 rounded border flex items-center justify-center ${selected.includes(o.value) ? "bg-primary border-primary" : "border-input"}`}>
-                                    {selected.includes(o.value) && <Check className="h-3 w-3 text-primary-foreground" />}
-                                </div>
-                                <span className="flex-1 text-left truncate">{o.label}</span>
-                            </button>
-                        ))}
+                        ) : (
+                            <>
+                                {hasSelectAll && (
+                                    <div className="border-b pb-1 mb-1">
+                                        <button
+                                            id="marks-multiselect-option-0"
+                                            type="button"
+                                            role="checkbox"
+                                            aria-checked={allSelected ? true : someSelected ? "mixed" : false}
+                                            className={`flex items-center gap-2 w-full px-3 py-1.5 text-sm font-medium rounded-sm transition-colors ${focusedIndex === 0 ? "bg-accent" : "hover:bg-accent"}`}
+                                            onClick={handleSelectAll}
+                                            onMouseEnter={() => setFocusedIndex(0)}
+                                        >
+                                            <div
+                                                className={`h-4 w-4 rounded border shrink-0 flex items-center justify-center ${
+                                                    allSelected
+                                                        ? "bg-primary border-primary"
+                                                        : someSelected
+                                                            ? "bg-primary/15 border-primary"
+                                                            : "border-input"
+                                                }`}
+                                            >
+                                                {allSelected ? (
+                                                    <Check className="h-3 w-3 text-primary-foreground" />
+                                                ) : someSelected ? (
+                                                    <Minus className="h-3 w-3 text-primary" />
+                                                ) : null}
+                                            </div>
+                                            <span className="flex-1 text-left truncate">Select All</span>
+                                        </button>
+                                    </div>
+                                )}
+                                {filtered.map((o, index) => {
+                                    const optionNavIndex = index + selectAllOffset;
+                                    const isSelected = selectedSet.has(o.value);
+                                    return (
+                                        <button
+                                            id={`marks-multiselect-option-${optionNavIndex}`}
+                                            key={o.value}
+                                            type="button"
+                                            className={`flex items-center gap-2 w-full px-3 py-1.5 text-sm rounded-sm transition-colors ${focusedIndex === optionNavIndex ? "bg-accent" : "hover:bg-accent"}`}
+                                            onClick={() => toggle(o.value)}
+                                            onMouseEnter={() => setFocusedIndex(optionNavIndex)}
+                                        >
+                                            <div className={`h-4 w-4 rounded border shrink-0 flex items-center justify-center ${isSelected ? "bg-primary border-primary" : "border-input"}`}>
+                                                {isSelected && <Check className="h-3 w-3 text-primary-foreground" />}
+                                            </div>
+                                            <span className="flex-1 text-left truncate">{o.label}</span>
+                                        </button>
+                                    );
+                                })}
+                            </>
+                        )}
                     </div>
                     {selected.length > 0 && (
                         <div className="border-t px-2 py-1.5">
@@ -727,38 +802,26 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             ? [selectedSubjectIndex]
             : subjects.map((_, i) => i);
 
+        const populatedSubjects = filterPopulatedSubjects(
+            currentSubjects,
+            activeStudents,
+            (st, _, subjIdx) => marksData[st._id]?.[currentIndices[subjIdx]],
+            { subColByIndex: true }
+        );
+
         const totals = activeStudents.map(st => {
-            let total = 0;
-            let maxTotal = 0;
-            let hasFailed = false;
-
-            currentIndices.forEach((origIdx, i) => {
-                const subj = currentSubjects[i];
-                const markVal = marksData[st._id]?.[origIdx];
-
-                if (subj.subColumns && subj.subColumns.length > 0) {
-                    subj.subColumns.forEach((sc, j) => {
-                        const v = (markVal && typeof markVal === "object") ? (Number(markVal[j]) || 0) : 0;
-                        total += v;
-                        maxTotal += Number(sc.maxMark) || 0;
-                        if (v < (Number(sc.passMark) || 0)) hasFailed = true;
-                    });
-                } else {
-                    const v = Number(markVal) || 0;
-                    total += v;
-                    maxTotal += Number(subj.maxMark) || 0;
-                    if (v < (Number(subj.passMark) || 0)) hasFailed = true;
-                }
-            });
-
+            const { total, maxTotal, hasFailed, hasAnyMark } = evaluateStudentSubjects(
+                populatedSubjects,
+                (subj) => marksData[st._id]?.[currentIndices[subj._origIndex]],
+                { subColByIndex: true, defaultMaxMark: 0, defaultPassMark: 0 }
+            );
             const percentage = maxTotal > 0 ? ((total / maxTotal) * 100).toFixed(1) : "0.0";
-            let remark = hasFailed ? "Failed" : "Passed";
-            if (gradingScale?.length > 0) {
-                const matched = gradingScale.find(
-                    g => g.min !== "" && g.max !== "" && Number(percentage) >= Number(g.min) && Number(percentage) <= Number(g.max)
-                );
-                if (matched) remark = matched.remark;
-            }
+            const remark = resolveExamRemark({
+                hasAnyMark,
+                hasFailed,
+                percentage,
+                gradingScale,
+            });
             return { studentId: st._id, total, percentage, remark };
         });
         const sorted = [...totals].sort((a, b) => Number(b.total) - Number(a.total));
@@ -1257,41 +1320,37 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                 : { ...s, subColumns: s.subColumns || [] }
         );
 
-        const totals = examStudents.map(entry => {
+        const studentEntries = examStudents.map(entry => {
             let marksMap = {};
             if (entry.marks instanceof Map) {
                 marksMap = Object.fromEntries(entry.marks);
             } else if (entry.marks && typeof entry.marks === "object") {
                 marksMap = entry.marks;
             }
+            return { entry, marksMap };
+        });
 
-            let total = 0;
-            let maxTotal = 0;
-            let hasFailed = false;
+        const visibleSubjects = filterPopulatedSubjects(
+            examSubjects,
+            studentEntries,
+            (item, subj) => item.marksMap[subj.name],
+            { subColByIndex: false }
+        );
 
-            examSubjects.forEach(subj => {
-                const val = marksMap[subj.name];
-                if (subj.subColumns && subj.subColumns.length > 0) {
-                    subj.subColumns.forEach(sc => {
-                        const scVal = (val && typeof val === "object") ? (Number(val[sc.name]) || 0) : 0;
-                        total += scVal;
-                        maxTotal += Number(sc.maxMark) || 0;
-                        if (scVal < (Number(sc.passMark) || 0)) hasFailed = true;
-                    });
-                } else {
-                    const markVal = Number(val) || 0;
-                    total += markVal;
-                    maxTotal += Number(subj.maxMark) || 100;
-                    if (markVal < (Number(subj.passMark) || 0)) hasFailed = true;
-                }
-            });
+        const totals = studentEntries.map(({ entry, marksMap }) => {
+            const { total, maxTotal, hasFailed, hasAnyMark } = evaluateStudentSubjects(
+                visibleSubjects,
+                subj => marksMap[subj.name],
+                { subColByIndex: false, defaultMaxMark: 100, defaultPassMark: 0 }
+            );
 
             const percentage = maxTotal > 0 ? ((total / maxTotal) * 100).toFixed(1) : "0.0";
-            let remark = hasFailed ? "Failed" : "Passed";
-            if (exam.gradingScale?.length > 0) {
-                const matched = exam.gradingScale.find(g => Number(percentage) >= g.min && Number(percentage) <= g.max);
-                if (matched) remark = matched.remark;
-            }
+            const remark = resolveExamRemark({
+                hasAnyMark,
+                hasFailed,
+                percentage,
+                gradingScale: exam.gradingScale,
+            });
             return {
                 studentId: entry.studentId?._id || entry.studentId,
                 studentName: entry.studentId?.name || entry.studentId,
@@ -1322,42 +1381,34 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     const resultViewStats = computeResultStats(resultExam);
     const hasAnySubColsResult = (resultExam?.subjects || []).some(s => (s.subColumns || []).length > 0);
 
+    const getRemarkTextClass = (status) => {
+        if (status === "Passed") {
+            return "text-emerald-700 dark:text-emerald-400 print:text-emerald-800";
+        }
+        if (status === "Failed") {
+            return "text-rose-700 dark:text-rose-400 print:text-rose-800";
+        }
+        return "text-teal-900 dark:text-teal-300 print:text-black";
+    };
+
     const getIndividualSubjectResult = (subj, marksMap) => {
         const subjName = typeof subj === "string" ? subj : subj.name;
         const scs = subj?.subColumns || [];
         const markVal = marksMap?.[subjName];
-        let subjTotal = 0;
-        let maxMarkTotal = subj?.maxMark || 100;
-        let hasMark = false;
-        let isFailed = false;
-
-        if (scs.length > 0) {
-            maxMarkTotal = 0;
-            hasMark = Boolean(
-                markVal &&
-                typeof markVal === "object" &&
-                scs.some(sc => markVal[sc.name] !== undefined && markVal[sc.name] !== null && markVal[sc.name] !== "")
-            );
-            scs.forEach(sc => {
-                const val = (markVal && typeof markVal === "object") ? (Number(markVal[sc.name]) || 0) : 0;
-                const scPassMark = sc?.passMark !== undefined && sc?.passMark !== null && sc?.passMark !== "" ? Number(sc.passMark) : 0;
-                subjTotal += val;
-                maxMarkTotal += Number(sc.maxMark) || 0;
-                if (hasMark && val < scPassMark) isFailed = true;
-            });
-        } else {
-            hasMark = markVal !== undefined && markVal !== null && markVal !== "" && typeof markVal !== "object";
-            subjTotal = hasMark ? (Number(markVal) || 0) : 0;
-            const passMark = subj?.passMark !== undefined && subj?.passMark !== null && subj?.passMark !== "" ? Number(subj.passMark) : 40;
-            if (hasMark && subjTotal < passMark) isFailed = true;
-        }
+        const {
+            subjTotal,
+            maxMarkTotal,
+            passMarkTotal,
+            hasMark,
+            isFailed,
+        } = evaluateSingleSubjectResult(subj, markVal, {
+            subColByIndex: false,
+            defaultMaxMark: 100,
+            defaultPassMark: 40,
+        });
 
         const remarkText = hasMark ? (isFailed ? "Failed" : "Passed") : "-";
-        const remarkClass = !hasMark
-            ? "text-muted-foreground"
-            : isFailed
-                ? "text-red-600 dark:text-red-400 print:text-red-700"
-                : "text-green-600 dark:text-green-400 print:text-green-700";
+        const textClass = hasMark ? getRemarkTextClass(remarkText) : "text-muted-foreground";
 
         return {
             subjName,
@@ -1365,30 +1416,26 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             markVal,
             subjTotal,
             maxMarkTotal,
+            passMarkTotal,
             hasMark,
             isFailed,
             displayMark: hasMark ? subjTotal : "N/A",
             remarkText,
-            remarkClass,
+            textClass,
         };
     };
 
     const getTotalRemarkDisplay = (remark) => {
-        if (remark === "Pass" || remark === "Passed") {
+        if (!remark || remark === "-") {
             return {
-                text: "Passed",
-                textClass: "text-green-600 dark:text-green-400 print:text-green-700",
+                text: "-",
+                textClass: "text-muted-foreground",
             };
         }
-        if (remark === "Fail" || remark === "Failed") {
-            return {
-                text: "Failed",
-                textClass: "text-red-600 dark:text-red-400 print:text-red-700",
-            };
-        }
+        const normalized = remark === "Pass" ? "Passed" : remark === "Fail" ? "Failed" : remark;
         return {
-            text: remark,
-            textClass: "text-blue-600 dark:text-blue-400 print:text-blue-700",
+            text: normalized,
+            textClass: getRemarkTextClass(normalized),
         };
     };
 
@@ -1429,11 +1476,25 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         if (name.toLowerCase() === "sa-adiya college of integrated studies") {
             return (
                 <>
-                    <span className="print:block print:whitespace-nowrap" data-download-line="true">
+                    <span className="block sm:whitespace-nowrap print:block print:whitespace-nowrap" data-download-line="true">
                         Sa-adiya College of
-                    </span>{" "}
-                    <span className="print:block print:whitespace-nowrap" data-download-line="true">
+                    </span>
+                    <span className="block sm:whitespace-nowrap print:block print:whitespace-nowrap" data-download-line="true">
                         Integrated Studies
+                    </span>
+                </>
+            );
+        }
+        const words = name.split(" ").filter(Boolean);
+        if (words.length >= 2) {
+            const splitIndex = Math.ceil(words.length / 2);
+            return (
+                <>
+                    <span className="block sm:whitespace-nowrap print:block print:whitespace-nowrap" data-download-line="true">
+                        {words.slice(0, splitIndex).join(" ")}
+                    </span>
+                    <span className="block sm:whitespace-nowrap print:block print:whitespace-nowrap" data-download-line="true">
+                        {words.slice(splitIndex).join(" ")}
                     </span>
                 </>
             );
@@ -1662,6 +1723,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         onChange={setSelectedStudentIds}
                                         placeholder={availableStudents.length === 0 ? "Select class/batch..." : "Select students..."}
                                         disabled={availableStudents.length === 0}
+                                        showSelectAll
                                     />
                                 </div>
 
@@ -2082,7 +2144,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                 <React.Fragment key={i}>
                                                                     {scs.map((sc, j) => {
                                                                         const val = (markVal && typeof markVal === "object") ? markVal[sc.name] : undefined;
-                                                                        const isFailed = val !== undefined && val !== "" && Number(val) < (Number(sc.passMark) || 0);
+                                                                        const isFailed = hasEnteredMark(val) && Number(val) < (Number(sc.passMark) || 0);
                                                                         return (
                                                                             <td key={`${i}-${j}`} className={`p-2 text-center border-r border-b ${isFailed ? "text-red-600 font-bold" : ""}`}>
                                                                                 {val ?? "-"}
@@ -2093,7 +2155,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                 </React.Fragment>
                                                             );
                                                         }
-                                                        const isFailed = markVal !== undefined && markVal !== null && typeof markVal !== "object" && Number(markVal) < (Number(subj.passMark) || 0);
+                                                        const isFailed = hasEnteredMark(markVal) && Number(markVal) < (Number(subj.passMark) || 0);
                                                         return (
                                                             <td key={i} className={`p-2 text-center border-r border-b ${isFailed ? "text-red-600 font-bold" : ""}`}>
                                                                 {typeof markVal === "object" ? "-" : (markVal ?? "-")}
@@ -2102,8 +2164,8 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     })}
                                                     <td className="p-2 text-center font-bold border-r border-b text-blue-700 dark:text-blue-300 print:text-black">{stat.total}</td>
                                                     <td className="p-2 text-center font-bold border-r border-b text-green-700 dark:text-green-300 print:text-black">{stat.percentage}%</td>
-                                                    <td className={`p-2 text-center font-bold border-r border-b ${stat.remark === "Pass" || stat.remark === "Passed" ? "text-green-600 print:text-green-700" : stat.remark === "Fail" || stat.remark === "Failed" ? "text-red-600 print:text-red-700" : "text-blue-600 print:text-blue-700"}`}>
-                                                        {stat.remark === "Pass" ? "Passed" : stat.remark === "Fail" ? "Failed" : stat.remark}
+                                                    <td className={`p-2 text-center font-bold border-r border-b ${stat.remark === "Pass" || stat.remark === "Passed" ? "text-green-600 print:text-green-700" : stat.remark === "Fail" || stat.remark === "Failed" ? "text-red-600 print:text-red-700" : stat.remark === "-" || !stat.remark ? "text-muted-foreground" : "text-blue-600 print:text-blue-700"}`}>
+                                                        {stat.remark === "Pass" ? "Passed" : stat.remark === "Fail" ? "Failed" : (stat.remark ?? "-")}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -2236,9 +2298,33 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         );
                                         if (!stat) return <div>Student not found.</div>;
 
-                                        // Collect all unique sub-column names for this exam
+                                        const individualSubjects = filterPopulatedSubjects(
+                                            stat.examSubjects || [],
+                                            [{ marksMap: stat.marksMap }],
+                                            (item, subj) => item.marksMap[subj.name],
+                                            { subColByIndex: false }
+                                        );
+
+                                        const individualEval = evaluateStudentSubjects(
+                                            individualSubjects,
+                                            subj => stat.marksMap?.[subj.name],
+                                            { subColByIndex: false, defaultMaxMark: 100, defaultPassMark: 0 }
+                                        );
+                                        const individualTotal = individualEval.total;
+                                        const individualMaxTotal = individualEval.maxTotal;
+                                        const individualPercentage = individualMaxTotal > 0
+                                            ? ((individualTotal / individualMaxTotal) * 100).toFixed(1)
+                                            : "0.0";
+                                        const individualRemark = resolveExamRemark({
+                                            hasAnyMark: individualEval.hasAnyMark,
+                                            hasFailed: individualEval.hasFailed,
+                                            percentage: individualPercentage,
+                                            gradingScale: resultExam.gradingScale,
+                                        });
+
+                                        // Collect all unique sub-column names across subjects entered for this student
                                         const uniqueSubColNames = [];
-                                        (resultExam.subjects || []).forEach(subj => {
+                                        individualSubjects.forEach(subj => {
                                             if (subj.subColumns && subj.subColumns.length > 0) {
                                                 subj.subColumns.forEach(sc => {
                                                     if (!uniqueSubColNames.includes(sc.name)) {
@@ -2248,7 +2334,13 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                             }
                                         });
 
-                                        const totalRemark = getTotalRemarkDisplay(stat.remark);
+                                        const totalRemark = getTotalRemarkDisplay(individualRemark);
+                                        const institutionMeta = [
+                                            institutionData?.address,
+                                            institutionData?.contact?.primaryPhone,
+                                        ]
+                                            .filter(Boolean)
+                                            .join(" • ");
 
                                         return (
                                             <div
@@ -2272,216 +2364,369 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 <div
                                                     ref={individualCardRef}
                                                     data-individual-card="true"
-                                                    className="border-0 sm:border-2 sm:border-slate-200 dark:sm:border-border rounded-none sm:rounded-xl p-4 sm:p-8 w-full sm:flex-1 sm:min-w-0 max-w-3xl sm:shadow-lg bg-white dark:bg-slate-950 relative print-poster"
+                                                    className="border-2 border-teal-900/25 dark:border-teal-600/35 rounded-lg w-full sm:flex-1 sm:min-w-0 max-w-3xl shadow-sm bg-white dark:bg-slate-950 p-1.5 sm:p-2 relative print-poster"
                                                 >
-                                                <div className="text-center mb-6 border-b pb-4">
-                                                    <div className="flex items-center justify-center gap-3 mb-2">
-                                                        {institutionData?.logo?.url && (
-                                                            <img src={institutionData.logo.url} alt="Institution Logo" className="w-10 h-10 sm:w-16 sm:h-16 object-contain shrink-0" />
-                                                        )}
-                                                        <div className="text-center min-w-0">
-                                                            <h2
-                                                                data-download-title="true"
-                                                                className="text-base sm:text-2xl font-bold uppercase tracking-wide text-primary leading-tight break-words"
-                                                            >
-                                                                {renderInstitutionName(institutionData?.name || institutionName)}
-                                                            </h2>
-                                                            {institutionData?.tagline && (
-                                                                <p className="text-xs sm:text-sm text-muted-foreground italic mt-0.5">{institutionData.tagline}</p>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                    {/* Class name removed as requested */}
-                                                    <p className="text-xs sm:text-sm font-semibold mt-2 bg-muted inline-block px-3 py-1 rounded-full">
-                                                        {resultExam.examName}
-                                                    </p>
-                                                </div>
-                                                <div className="flex items-center gap-3 sm:gap-6 mb-6 bg-slate-50 dark:bg-slate-900 p-3 sm:p-6 rounded-lg border">
-                                                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-muted border-4 border-white dark:border-border shadow-sm flex items-center justify-center overflow-hidden shrink-0">
-                                                        {(() => {
-                                                            const photoUrl = stat.profilePic?.url;
-                                                            if (photoUrl) return <img src={photoUrl} alt="Student" className="w-full h-full object-cover" />;
-                                                            return <User className="w-8 h-8 sm:w-10 sm:h-10 text-slate-400" />;
-                                                        })()}
-                                                    </div>
-                                                    <div className="flex-1 min-w-0">
-                                                        <h3 className="text-lg sm:text-2xl font-bold break-words">{stat.studentName}</h3>
-                                                        <div className="text-muted-foreground flex flex-wrap gap-2 sm:gap-4 mt-1 text-sm">
-                                                            <span>ID: <strong>{stat.studentId}</strong></span>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <div
-                                                    data-individual-table-wrapper="true"
-                                                    className="overflow-auto max-h-[65dvh] print:overflow-visible print:max-h-none -mx-4 sm:mx-0 print:mx-0"
-                                                >
-                                                    {uniqueSubColNames.length > 0 ? (
-                                                        <table className="w-full text-left border-separate border-spacing-0 border-l print:border-collapse print:border-l-0 text-xs sm:text-sm print:text-sm">
-                                                            <thead className="sticky top-0 z-10 bg-muted print:static">
-                                                                <tr className="bg-muted">
-                                                                    <th className="px-2 py-2.5 sm:p-3 border-t border-r border-b bg-muted font-bold">Subject</th>
-                                                                    {uniqueSubColNames.map(name => (
-                                                                        <th key={name} className="px-2 py-2.5 sm:p-3 border-t border-r border-b bg-muted text-center font-bold">{name}</th>
-                                                                    ))}
-                                                                    <th className="px-2 py-2.5 sm:p-3 border-t border-r border-b bg-muted text-center font-bold">Total</th>
-                                                                    <th className="px-2 py-2.5 sm:p-3 border-t border-r border-b bg-muted text-center font-bold">Remarks</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                {(resultExam.subjects || []).map((subj, i) => {
-                                                                    const {
-                                                                        subjName,
-                                                                        scs,
-                                                                        markVal,
-                                                                        maxMarkTotal,
-                                                                        isFailed,
-                                                                        displayMark,
-                                                                        remarkText,
-                                                                        remarkClass,
-                                                                    } = getIndividualSubjectResult(subj, stat.marksMap);
+                                                    <div className="border border-amber-600/35 dark:border-amber-500/25 rounded-md p-4 sm:p-7 space-y-5 print:p-5">
+                                                        {/* ── Classic Institutional Masthead ────────────── */}
+                                                        <div className="text-center space-y-2 pb-1">
+                                                            <div className="flex flex-row items-center justify-center gap-3 sm:gap-4">
+                                                                {institutionData?.logo?.url && (
+                                                                    <img
+                                                                        src={institutionData.logo.url}
+                                                                        alt="Institution Logo"
+                                                                        className="w-12 h-12 sm:w-16 sm:h-16 object-contain shrink-0"
+                                                                    />
+                                                                )}
+                                                                <div className={`min-w-0 ${institutionData?.logo?.url ? "text-left" : "text-center"}`}>
+                                                                    <h2
+                                                                        data-download-title="true"
+                                                                        className="text-sm sm:text-xl font-bold uppercase tracking-wide text-teal-950 dark:text-teal-50 leading-snug"
+                                                                    >
+                                                                        {renderInstitutionName(institutionData?.name || institutionName)}
+                                                                    </h2>
+                                                                    {institutionData?.tagline && (
+                                                                        <p className="text-[11px] sm:text-xs text-muted-foreground italic mt-0.5">
+                                                                            {institutionData.tagline}
+                                                                        </p>
+                                                                    )}
+                                                                    {institutionMeta && (
+                                                                        <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5">
+                                                                            {institutionMeta}
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                            </div>
 
-                                                                    return (
-                                                                        <tr key={i}>
-                                                                            <td className="px-2 py-2.5 sm:p-3 border-r border-b font-medium">{subjName}</td>
-                                                                            {uniqueSubColNames.map(name => {
-                                                                                let val = "-";
-                                                                                let subFailed = false;
-                                                                                if (scs.length > 0) {
-                                                                                    const sc = scs.find(col => col.name === name);
-                                                                                    if (sc) {
-                                                                                        const scVal = (markVal && typeof markVal === "object") ? markVal[sc.name] : undefined;
-                                                                                        val = scVal !== undefined && scVal !== null && scVal !== "" ? scVal : "-";
-                                                                                        const scPassMark = sc?.passMark !== undefined && sc?.passMark !== null && sc?.passMark !== "" ? Number(sc.passMark) : 0;
-                                                                                        if (val !== "-" && Number(scVal) < scPassMark) {
-                                                                                            subFailed = true;
+                                                            <div className="pt-2 flex items-center gap-3">
+                                                                <div className="h-px flex-1 bg-amber-600/40 dark:bg-amber-500/30" />
+                                                                <span className="px-3.5 py-1 rounded-full border border-teal-900/20 dark:border-teal-400/30 bg-teal-50/80 dark:bg-teal-950/60 text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] text-teal-900 dark:text-teal-200 print:bg-slate-100 print:text-black print:border-slate-500">
+                                                                    Statement of Marks
+                                                                </span>
+                                                                <div className="h-px flex-1 bg-amber-600/40 dark:bg-amber-500/30" />
+                                                            </div>
+
+                                                            <p className="text-sm sm:text-base font-semibold text-slate-800 dark:text-slate-200 tracking-wide pt-0.5">
+                                                                {resultExam.examName}
+                                                            </p>
+                                                        </div>
+
+                                                        {/* ── Candidate Ledger Card ────────────────────── */}
+                                                        <div className="rounded-md border border-teal-900/15 dark:border-teal-700/35 bg-teal-50/35 dark:bg-teal-950/25 p-3.5 sm:p-4 print:bg-transparent print:border-slate-400">
+                                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+                                                                <div className="flex items-center gap-3.5 min-w-0">
+                                                                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-md bg-white dark:bg-slate-900 border-2 border-amber-600/30 dark:border-amber-500/30 p-0.5 flex items-center justify-center overflow-hidden shrink-0">
+                                                                        {stat.profilePic?.url ? (
+                                                                            <img src={stat.profilePic.url} alt="Student" className="w-full h-full object-cover rounded-sm" />
+                                                                        ) : (
+                                                                            <User className="w-7 h-7 text-slate-400" />
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="min-w-0 space-y-1">
+                                                                        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-teal-800/80 dark:text-teal-300/80 leading-none">
+                                                                            Candidate
+                                                                        </p>
+                                                                        <h3 className="text-base sm:text-xl font-bold text-slate-900 dark:text-slate-50 break-words leading-snug">
+                                                                            {stat.studentName}
+                                                                        </h3>
+                                                                        <p className="text-xs text-muted-foreground">
+                                                                            Admission No:{" "}
+                                                                            <strong className="font-semibold text-foreground tabular-nums">
+                                                                                {stat.studentId}
+                                                                            </strong>
+                                                                        </p>
+                                                                    </div>
+                                                                </div>
+
+                                                                <div className="hidden sm:flex print:flex sm:flex-col sm:items-end justify-between gap-1.5 sm:border-l sm:pl-4 border-teal-900/15 dark:border-teal-800/40 shrink-0">
+                                                                    <div className="text-right">
+                                                                        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
+                                                                            Class Standing
+                                                                        </span>
+                                                                        <span className="text-sm font-bold text-teal-950 dark:text-teal-100 tabular-nums">
+                                                                            {individualRemark && individualRemark !== "-" ? `Rank #${stat.rank}` : "-"}
+                                                                        </span>
+                                                                    </div>
+                                                                    {individualRemark && individualRemark !== "-" && (
+                                                                        <span className={`text-xs font-bold uppercase tracking-wider ${totalRemark.textClass}`}>
+                                                                            {totalRemark.text}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* ── Transcript Marks Table ───────────────────── */}
+                                                        <div
+                                                            data-individual-table-wrapper="true"
+                                                            className="overflow-auto max-h-[65dvh] rounded-md border border-teal-900/20 dark:border-teal-700/40 print:border-slate-400 print:overflow-visible print:max-h-none"
+                                                        >
+                                                            {individualSubjects.length === 0 ? (
+                                                                <div className="py-10 text-center text-sm text-muted-foreground bg-muted/20">
+                                                                    No marks entered for this student yet.
+                                                                </div>
+                                                            ) : uniqueSubColNames.length > 0 ? (
+                                                                <table className="w-full text-left border-collapse text-xs sm:text-sm print:text-xs">
+                                                                    <thead className="sticky top-0 z-10 bg-teal-50 text-teal-950 dark:bg-teal-950/90 dark:text-teal-50 print:static print:bg-slate-100 print:text-black">
+                                                                        <tr className="border-b-2 border-teal-900/20 dark:border-teal-700">
+                                                                            <th className="w-10 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Sl.</th>
+                                                                            <th className="px-3 py-2.5 text-left border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Subject</th>
+                                                                            {uniqueSubColNames.map(name => (
+                                                                                <th key={name} className="px-2.5 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">{name}</th>
+                                                                            ))}
+                                                                            <th className="px-2.5 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">Total</th>
+                                                                            <th className="w-24 px-2.5 py-2.5 text-center print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Status</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody>
+                                                                        {individualSubjects.map((subj, i) => {
+                                                                            const {
+                                                                                subjName,
+                                                                                scs,
+                                                                                markVal,
+                                                                                maxMarkTotal,
+                                                                                isFailed,
+                                                                                displayMark,
+                                                                                remarkText,
+                                                                                textClass,
+                                                                            } = getIndividualSubjectResult(subj, stat.marksMap);
+
+                                                                            return (
+                                                                                <tr
+                                                                                    key={i}
+                                                                                    className="odd:bg-white even:bg-teal-50/25 dark:odd:bg-slate-950 dark:even:bg-teal-950/15 print:even:bg-transparent"
+                                                                                >
+                                                                                    <td className="px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums font-medium">
+                                                                                        {i + 1}
+                                                                                    </td>
+                                                                                    <td className="px-3 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 font-semibold text-slate-900 dark:text-slate-100 break-words">
+                                                                                        {subjName}
+                                                                                    </td>
+                                                                                    {uniqueSubColNames.map(name => {
+                                                                                        let val = "-";
+                                                                                        let subFailed = false;
+                                                                                        if (scs.length > 0) {
+                                                                                            const sc = scs.find(col => col.name === name);
+                                                                                            if (sc) {
+                                                                                                const scVal = (markVal && typeof markVal === "object") ? markVal[sc.name] : undefined;
+                                                                                                const hasVal = hasEnteredMark(scVal);
+                                                                                                val = hasVal ? scVal : "-";
+                                                                                                const scPassMark = sc?.passMark !== undefined && sc?.passMark !== null && sc?.passMark !== "" ? Number(sc.passMark) : 0;
+                                                                                                if (hasVal && Number(scVal) < scPassMark) {
+                                                                                                    subFailed = true;
+                                                                                                }
+                                                                                            }
                                                                                         }
+                                                                                        return (
+                                                                                            <td
+                                                                                                key={name}
+                                                                                                className={`px-2.5 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center tabular-nums ${
+                                                                                                    subFailed
+                                                                                                        ? "text-rose-700 dark:text-rose-400 font-bold"
+                                                                                                        : "text-slate-800 dark:text-slate-200"
+                                                                                                }`}
+                                                                                            >
+                                                                                                {val}
+                                                                                            </td>
+                                                                                        );
+                                                                                    })}
+                                                                                    <td
+                                                                                        className={`px-2.5 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center font-bold tabular-nums whitespace-nowrap ${
+                                                                                            isFailed
+                                                                                                ? "text-rose-700 dark:text-rose-400 print:text-rose-800"
+                                                                                                : "text-slate-900 dark:text-slate-50"
+                                                                                        }`}
+                                                                                    >
+                                                                                        {displayMark !== "N/A" ? (
+                                                                                            <>
+                                                                                                <span>{displayMark}</span>{" "}
+                                                                                                <span className="text-[11px] font-normal text-muted-foreground">/ {maxMarkTotal}</span>
+                                                                                            </>
+                                                                                        ) : "-"}
+                                                                                    </td>
+                                                                                    <td className={`px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-bold whitespace-nowrap ${textClass}`}>
+                                                                                        {remarkText}
+                                                                                    </td>
+                                                                                </tr>
+                                                                            );
+                                                                        })}
+                                                                    </tbody>
+                                                                    <tfoot>
+                                                                        <tr className="border-t-2 border-teal-900/20 dark:border-teal-700 bg-teal-50/60 dark:bg-teal-950/40 font-bold print:bg-slate-100">
+                                                                            <td colSpan={2} className="px-3 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-xs uppercase tracking-wider text-teal-950 dark:text-teal-100">
+                                                                                Total
+                                                                            </td>
+                                                                            {uniqueSubColNames.map(name => {
+                                                                                let hasAny = false;
+                                                                                const subTotal = individualSubjects.reduce((sum, subj) => {
+                                                                                    const subjName = typeof subj === "string" ? subj : subj.name;
+                                                                                    const sc = (subj.subColumns || []).find(col => col.name === name);
+                                                                                    if (!sc) return sum;
+                                                                                    const markVal = stat.marksMap?.[subjName];
+                                                                                    const scVal = markVal && typeof markVal === "object" ? markVal[sc.name] : undefined;
+                                                                                    if (hasEnteredMark(scVal)) {
+                                                                                        hasAny = true;
+                                                                                        return sum + (Number(scVal) || 0);
                                                                                     }
-                                                                                }
+                                                                                    return sum;
+                                                                                }, 0);
                                                                                 return (
-                                                                                    <td key={name} className={`px-2 py-2.5 sm:p-3 border-r border-b text-center ${subFailed ? "text-red-600 dark:text-red-400 font-bold" : ""}`}>
-                                                                                        {val}
+                                                                                    <td key={name} className="px-2.5 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-center tabular-nums">
+                                                                                        {hasAny ? subTotal : "-"}
                                                                                     </td>
                                                                                 );
                                                                             })}
-                                                                            <td className={`px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold ${isFailed ? "text-red-600 dark:text-red-400 print:text-red-700" : ""}`}>
-                                                                                {displayMark !== "N/A" ? (
-                                                                                    <>
-                                                                                        <span className="font-semibold">{displayMark}</span>{" "}
-                                                                                        <span className="text-xs text-muted-foreground">/ {maxMarkTotal}</span>
-                                                                                    </>
-                                                                                ) : "-"}
+                                                                            <td className="px-2.5 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-center tabular-nums whitespace-nowrap">
+                                                                                <span>{individualTotal}</span>{" "}
+                                                                                <span className="text-[11px] font-medium text-muted-foreground">/ {individualMaxTotal}</span>
                                                                             </td>
-                                                                            <td className={`px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold whitespace-nowrap ${remarkClass}`}>
-                                                                                {remarkText}
+                                                                            <td className={`px-2.5 py-2.5 text-center font-bold whitespace-nowrap ${totalRemark.textClass}`}>
+                                                                                {totalRemark.text}
                                                                             </td>
                                                                         </tr>
-                                                                    );
-                                                                })}
-                                                            </tbody>
-                                                            <tfoot>
-                                                                <tr className="bg-muted/70 font-bold">
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-t border-r border-b font-bold">Total</td>
-                                                                    {uniqueSubColNames.map(name => {
-                                                                        let hasAny = false;
-                                                                        const subTotal = (resultExam.subjects || []).reduce((sum, subj) => {
-                                                                            const subjName = typeof subj === "string" ? subj : subj.name;
-                                                                            const sc = (subj.subColumns || []).find(col => col.name === name);
-                                                                            if (!sc) return sum;
-                                                                            const markVal = stat.marksMap?.[subjName];
-                                                                            const scVal = markVal && typeof markVal === "object" ? markVal[sc.name] : undefined;
-                                                                            if (scVal !== undefined && scVal !== null && scVal !== "") {
-                                                                                hasAny = true;
-                                                                                return sum + (Number(scVal) || 0);
-                                                                            }
-                                                                            return sum;
-                                                                        }, 0);
-                                                                        return (
-                                                                            <td key={name} className="px-2 py-2.5 sm:p-3 border-t border-r border-b text-center font-bold">
-                                                                                {hasAny ? subTotal : "-"}
+                                                                    </tfoot>
+                                                                </table>
+                                                            ) : (
+                                                                <table className="w-full text-left border-collapse text-xs sm:text-sm print:text-xs">
+                                                                    <thead className="sticky top-0 z-10 bg-teal-50 text-teal-950 dark:bg-teal-950/90 dark:text-teal-50 print:static print:bg-slate-100 print:text-black">
+                                                                        <tr className="border-b-2 border-teal-900/20 dark:border-teal-700">
+                                                                            <th className="w-10 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Sl.</th>
+                                                                            <th className="px-3 py-2.5 text-left border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Subject</th>
+                                                                            <th className="w-14 sm:w-20 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                                                                                <span className="block sm:inline print:inline">Max</span>{" "}
+                                                                                <span className="block sm:inline print:inline">Mark</span>
+                                                                            </th>
+                                                                            <th className="w-14 sm:w-20 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                                                                                <span className="block sm:inline print:inline">Pass</span>{" "}
+                                                                                <span className="block sm:inline print:inline">Mark</span>
+                                                                            </th>
+                                                                            <th className="w-20 sm:w-24 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                                                                                <span className="block sm:inline print:inline">Marks</span>{" "}
+                                                                                <span className="block sm:inline print:inline">Obtained</span>
+                                                                            </th>
+                                                                            <th className="w-24 px-2.5 py-2.5 text-center print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Status</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody>
+                                                                        {individualSubjects.map((subj, i) => {
+                                                                            const {
+                                                                                subjName,
+                                                                                markVal,
+                                                                                maxMarkTotal,
+                                                                                passMarkTotal,
+                                                                                hasMark,
+                                                                                isFailed,
+                                                                                remarkText,
+                                                                                textClass,
+                                                                            } = getIndividualSubjectResult(subj, stat.marksMap);
+                                                                            return (
+                                                                                <tr
+                                                                                    key={i}
+                                                                                    className="odd:bg-white even:bg-teal-50/25 dark:odd:bg-slate-950 dark:even:bg-teal-950/15 print:even:bg-transparent"
+                                                                                >
+                                                                                    <td className="px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums font-medium">
+                                                                                        {i + 1}
+                                                                                    </td>
+                                                                                    <td className="px-3 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 font-semibold text-slate-900 dark:text-slate-100 break-words">
+                                                                                        {subjName}
+                                                                                    </td>
+                                                                                    <td className="px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums">
+                                                                                        {maxMarkTotal}
+                                                                                    </td>
+                                                                                    <td className="px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums">
+                                                                                        {passMarkTotal}
+                                                                                    </td>
+                                                                                    <td
+                                                                                        className={`px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center font-bold tabular-nums ${
+                                                                                            isFailed
+                                                                                                ? "text-rose-700 dark:text-rose-400 print:text-rose-800"
+                                                                                                : "text-slate-900 dark:text-slate-50"
+                                                                                        }`}
+                                                                                    >
+                                                                                        {hasMark ? markVal : "-"}
+                                                                                    </td>
+                                                                                    <td className={`px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-bold whitespace-nowrap ${textClass}`}>
+                                                                                        {remarkText}
+                                                                                    </td>
+                                                                                </tr>
+                                                                            );
+                                                                        })}
+                                                                    </tbody>
+                                                                    <tfoot>
+                                                                        <tr className="border-t-2 border-teal-900/20 dark:border-teal-700 bg-teal-50/60 dark:bg-teal-950/40 font-bold print:bg-slate-100">
+                                                                            <td colSpan={2} className="px-3 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-xs uppercase tracking-wider text-teal-950 dark:text-teal-100">
+                                                                                Total
                                                                             </td>
-                                                                        );
-                                                                    })}
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-t border-r border-b text-center font-bold">
-                                                                        <span className="font-semibold">{stat.total}</span>{" "}
-                                                                        <span className="text-xs text-muted-foreground">/ {stat.maxTotal}</span>
-                                                                    </td>
-                                                                    <td className={`px-2 py-2.5 sm:p-3 border-t border-r border-b text-center font-bold whitespace-nowrap ${totalRemark.textClass}`}>
-                                                                        {totalRemark.text}
-                                                                    </td>
-                                                                </tr>
-                                                                <tr className="bg-muted/40 font-bold">
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b font-bold">Percentage</td>
-                                                                    <td colSpan={uniqueSubColNames.length} className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">
-                                                                        {stat.percentage}%
-                                                                    </td>
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">Rank</td>
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">{stat.rank}</td>
-                                                                </tr>
-                                                            </tfoot>
-                                                        </table>
-                                                    ) : (
-                                                        <table className="w-full text-left border-separate border-spacing-0 border-l print:border-collapse print:border-l-0 text-xs sm:text-sm print:text-sm">
-                                                            <thead className="sticky top-0 z-10 bg-muted print:static">
-                                                                <tr className="bg-muted">
-                                                                    <th className="px-2 py-2.5 sm:p-3 border-t border-r border-b bg-muted font-bold">Subject</th>
-                                                                    <th className="px-2 py-2.5 sm:p-3 border-t border-r border-b bg-muted text-center font-bold leading-tight">
-                                                                        <span className="block sm:inline print:inline">Max</span>{" "}
-                                                                        <span className="block sm:inline print:inline">Mark</span>
-                                                                    </th>
-                                                                    <th className="px-2 py-2.5 sm:p-3 border-t border-r border-b bg-muted text-center font-bold leading-tight">
-                                                                        <span className="block sm:inline print:inline">Marks</span>{" "}
-                                                                        <span className="block sm:inline print:inline">Obtained</span>
-                                                                    </th>
-                                                                    <th className="px-2 py-2.5 sm:p-3 border-t border-r border-b bg-muted text-center font-bold">Remarks</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                {(resultExam.subjects || []).map((subj, i) => {
-                                                                    const { subjName, markVal, hasMark, isFailed, remarkText, remarkClass } = getIndividualSubjectResult(subj, stat.marksMap);
-                                                                    return (
-                                                                        <tr key={i}>
-                                                                            <td className="px-2 py-2.5 sm:p-3 border-r border-b font-medium">{subjName}</td>
-                                                                            <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center">{subj.maxMark || 100}</td>
-                                                                            <td className={`px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold ${isFailed ? "text-red-600 dark:text-red-400 print:text-red-700" : ""}`}>
-                                                                                {hasMark ? markVal : "-"}
+                                                                            <td className="px-2 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-center tabular-nums">
+                                                                                {individualMaxTotal}
                                                                             </td>
-                                                                            <td className={`px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold whitespace-nowrap ${remarkClass}`}>
-                                                                                {remarkText}
+                                                                            <td className="px-2 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-center text-muted-foreground">
+                                                                                —
+                                                                            </td>
+                                                                            <td className="px-2 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-center tabular-nums">
+                                                                                {individualTotal}
+                                                                            </td>
+                                                                            <td className={`px-2.5 py-2.5 text-center font-bold whitespace-nowrap ${totalRemark.textClass}`}>
+                                                                                {totalRemark.text}
                                                                             </td>
                                                                         </tr>
-                                                                    );
-                                                                })}
-                                                            </tbody>
-                                                            <tfoot>
-                                                                <tr className="bg-muted/70 font-bold">
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-t border-r border-b font-bold">Total</td>
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-t border-r border-b text-center font-bold">{stat.maxTotal}</td>
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-t border-r border-b text-center font-bold">{stat.total}</td>
-                                                                    <td className={`px-2 py-2.5 sm:p-3 border-t border-r border-b text-center font-bold whitespace-nowrap ${totalRemark.textClass}`}>
-                                                                        {totalRemark.text}
-                                                                    </td>
-                                                                </tr>
-                                                                <tr className="bg-muted/40 font-bold">
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b font-bold">Percentage</td>
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">{stat.percentage}%</td>
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">Rank</td>
-                                                                    <td className="px-2 py-2.5 sm:p-3 border-r border-b text-center font-bold">{stat.rank}</td>
-                                                                </tr>
-                                                            </tfoot>
-                                                        </table>
-                                                    )}
-                                                </div>
+                                                                    </tfoot>
+                                                                </table>
+                                                            )}
+                                                        </div>
 
-                                                <style jsx global>{`
-                                                    @media print {
-                                                        @page { size: A4 portrait; margin: 10mm; }
-                                                        html, body { width: 100% !important; max-width: 100% !important; min-width: 0 !important; height: 100% !important; margin: 0 !important; padding: 0 !important; background: white !important; overflow: visible !important; }
-                                                        * { overflow: visible !important; -webkit-overflow-scrolling: auto !important; }
-                                                        table { width: 100% !important; border-collapse: collapse !important; }
-                                                        th, td { border: 0.5pt solid black !important; padding: 4px 6px !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; white-space: normal !important; word-break: break-word !important; }
-                                                        .print-poster { width: 100% !important; max-width: 100% !important; height: auto !important; page-break-inside: avoid; break-inside: avoid; page-break-after: avoid; page-break-before: avoid; box-shadow: none !important; border: 2px solid #e2e8f0 !important; margin: 0 !important; padding: 16px !important; }
-                                                    }
-                                                `}</style>
+                                                        {/* ── Academic Summary Bar ─────────────────────── */}
+                                                        {individualSubjects.length > 0 && (
+                                                            <div className="grid grid-cols-3 divide-x divide-teal-900/15 dark:divide-teal-800/50 rounded-md border border-teal-900/15 dark:border-teal-800/50 bg-teal-50/40 dark:bg-teal-950/20 print:border-slate-400 print:bg-transparent">
+                                                                <div className="px-3 py-2.5 text-center">
+                                                                    <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-900/70 dark:text-teal-300/80">
+                                                                        Aggregate Marks
+                                                                    </div>
+                                                                    <div className="mt-0.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-50 tabular-nums">
+                                                                        {individualTotal}{" "}
+                                                                        <span className="text-xs font-medium text-muted-foreground">/ {individualMaxTotal}</span>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="px-3 py-2.5 text-center">
+                                                                    <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-900/70 dark:text-teal-300/80">
+                                                                        Percentage
+                                                                    </div>
+                                                                    <div className="mt-0.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-50 tabular-nums">
+                                                                        {individualPercentage}%
+                                                                    </div>
+                                                                </div>
+                                                                <div className="px-3 py-2.5 text-center">
+                                                                    <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-900/70 dark:text-teal-300/80">
+                                                                        Class Rank
+                                                                    </div>
+                                                                    <div className="mt-0.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-50 tabular-nums">
+                                                                        {individualRemark && individualRemark !== "-" ? `#${stat.rank}` : "-"}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        )}
+
+                                                        {/* ── Official Signature Line ──────────────────── */}
+                                                        <div className="pt-4 flex items-end justify-between gap-4 text-[10px] sm:text-[11px] text-muted-foreground">
+                                                            <span>Official Academic Transcript</span>
+                                                            <div className="text-center">
+                                                                <div className="w-36 sm:w-44 border-b border-slate-400 dark:border-slate-600 mb-1" />
+                                                                <span className="font-semibold text-slate-700 dark:text-slate-300 tracking-wide">
+                                                                    Controller of Examinations
+                                                                </span>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    <style jsx global>{`
+                                                        @media print {
+                                                            @page { size: A4 portrait; margin: 10mm; }
+                                                            html, body { width: 100% !important; max-width: 100% !important; min-width: 0 !important; height: 100% !important; margin: 0 !important; padding: 0 !important; background: white !important; overflow: visible !important; }
+                                                            * { overflow: visible !important; -webkit-overflow-scrolling: auto !important; }
+                                                            table { width: 100% !important; border-collapse: collapse !important; }
+                                                            th, td { border: 0.5pt solid #475569 !important; padding: 5px 7px !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; white-space: normal !important; word-break: break-word !important; }
+                                                            .print-poster { width: 100% !important; max-width: 100% !important; height: auto !important; page-break-inside: avoid; break-inside: avoid; page-break-after: avoid; page-break-before: avoid; box-shadow: none !important; border: 1.5px solid #334155 !important; margin: 0 !important; padding: 4px !important; }
+                                                        }
+                                                    `}</style>
                                                 </div>
 
                                                 <Button
@@ -2536,36 +2781,33 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         {subjects.map((subj, i) => {
                                             if (activeRole === "Teacher" && selectedSubjectIndex !== null && selectedSubjectIndex !== i) return null;
                                             const scs = subj.subColumns || [];
-                                            if (scs.length > 0) {
-                                                return (
-                                                    <th key={i} colSpan={scs.length + 1} className="p-1 text-center border-r border-b bg-muted">
-                                                        <div className="flex flex-col items-center gap-1 group">
-                                                            <div className="flex items-center gap-1.5">
-                                                                <span className="text-xs font-semibold truncate max-w-[120px]">{subj.name || `Sub ${i + 1}`}</span>
-                                                                {activeRole !== "Teacher" && (
-                                                                    <div className="flex items-center gap-1">
-                                                                        <Edit className="w-3 h-3 cursor-pointer text-muted-foreground hover:text-primary transition-colors" onClick={() => openSubjectDialog(i)} />
-                                                                        <Trash2 className="w-3 h-3 cursor-pointer text-red-500 hover:text-red-700 transition-colors" onClick={e => { e.stopPropagation(); if (subjects.length <= 1) { toast.error("At least one subject is required."); return; } setSubjectToDeleteIndex(i); }} />
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                        </div>
-                                                    </th>
-                                                );
-                                            }
+                                            const hasSubCols = scs.length > 0;
                                             return (
-                                                <th key={i} rowSpan={hasAnySubCols ? 2 : 1} className="p-1 text-center border-r border-b bg-muted w-auto">
+                                                <th
+                                                    key={i}
+                                                    colSpan={hasSubCols ? scs.length + 1 : undefined}
+                                                    rowSpan={!hasSubCols && hasAnySubCols ? 2 : undefined}
+                                                    className={`p-1 text-center border-r border-b bg-muted ${hasSubCols ? "" : "w-auto"}`}
+                                                >
                                                     <div className="flex flex-col items-center gap-1 group">
-                                                        <div className="flex items-center gap-1.5">
-                                                            <span className="text-xs font-semibold truncate max-w-[80px]">{subj.name || `Sub ${i + 1}`}</span>
+                                                        <div className="flex items-center justify-center gap-1.5">
+                                                            <span
+                                                                className={`text-xs font-semibold leading-tight text-center whitespace-normal break-words [overflow-wrap:anywhere] ${
+                                                                    hasSubCols ? "max-w-[160px]" : "max-w-[100px]"
+                                                                }`}
+                                                            >
+                                                                {subj.name || `Sub ${i + 1}`}
+                                                            </span>
                                                             {activeRole !== "Teacher" && (
-                                                                <div className="flex items-center gap-1">
+                                                                <div className="flex items-center gap-1 shrink-0">
                                                                     <Edit className="w-3 h-3 cursor-pointer text-muted-foreground hover:text-primary transition-colors" onClick={() => openSubjectDialog(i)} />
                                                                     <Trash2 className="w-3 h-3 cursor-pointer text-red-500 hover:text-red-700 transition-colors" onClick={e => { e.stopPropagation(); if (subjects.length <= 1) { toast.error("At least one subject is required."); return; } setSubjectToDeleteIndex(i); }} />
                                                                 </div>
                                                             )}
                                                         </div>
-                                                        <div className="text-[9px] text-muted-foreground leading-none">({subj.passMark}/{subj.maxMark})</div>
+                                                        {!hasSubCols && (
+                                                            <div className="text-[9px] text-muted-foreground leading-none">({subj.passMark}/{subj.maxMark})</div>
+                                                        )}
                                                     </div>
                                                 </th>
                                             );
@@ -2633,7 +2875,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                             <React.Fragment key={i}>
                                                                 {scs.map((sc, j) => {
                                                                     const val = (markObj && typeof markObj === "object") ? markObj[j] : undefined;
-                                                                    const isFailed = val !== undefined && val !== "" && Number(val) < (Number(sc.passMark) || 0);
+                                                                    const isFailed = hasEnteredMark(val) && Number(val) < (Number(sc.passMark) || 0);
                                                                     return (
                                                                         <td key={`${i}-${j}`} className="p-1 text-center border-r border-b">
                                                                             <Input
@@ -2668,7 +2910,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     }
                                                     return (() => {
                                                         const val = marksData[st._id]?.[i];
-                                                        const isFailed = val !== undefined && val !== "" && Number(val) < (Number(subj.passMark) || 0);
+                                                        const isFailed = hasEnteredMark(val) && Number(val) < (Number(subj.passMark) || 0);
                                                         return (
                                                             <td key={i} className="p-1 text-center border-r border-b">
                                                                 <Input
@@ -2700,7 +2942,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 <td className="p-2 text-center font-semibold text-blue-700 dark:text-blue-300 border-r border-b">{stat?.total ?? 0}</td>
                                                 <td className="p-2 text-center font-semibold text-green-700 dark:text-green-300 border-r border-b">{stat?.percentage ?? 0}%</td>
                                                 <td className="p-2 text-center font-semibold text-yellow-700 dark:text-yellow-300 border-r border-b">{stat?.rank ?? "-"}</td>
-                                                <td className={`p-2 text-center font-bold border-r border-b ${stat?.remark === "Passed" || stat?.remark === "Pass" ? "text-green-600" : stat?.remark === "Failed" || stat?.remark === "Fail" ? "text-red-600" : "text-blue-600"}`}>
+                                                <td className={`p-2 text-center font-bold border-r border-b ${stat?.remark === "Passed" || stat?.remark === "Pass" ? "text-green-600" : stat?.remark === "Failed" || stat?.remark === "Fail" ? "text-red-600" : stat?.remark === "-" || !stat?.remark ? "text-muted-foreground" : "text-blue-600"}`}>
                                                     {stat?.remark === "Pass" ? "Passed" : stat?.remark === "Fail" ? "Failed" : (stat?.remark ?? "-")}
                                                 </td>
                                             </tr>

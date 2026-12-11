@@ -101,3 +101,34 @@ test("returns empty rows when subjectIndex is empty or out of bounds", () => {
   assert.deepEqual(computeSubjectWiseResultStats(exam, ""), { subject: null, rows: [] });
   assert.deepEqual(computeSubjectWiseResultStats(exam, "9"), { subject: null, rows: [] });
 });
+
+test("does not fail subject when a sub-column is completely blank", () => {
+  const exam = {
+    examName: "UNIT TEST",
+    subjects: [
+      {
+        name: "ARABIC",
+        maxMark: 100,
+        passMark: 40,
+        subColumns: [
+          { name: "CE", maxMark: 20, passMark: 8 },
+          { name: "TE", maxMark: 80, passMark: 32 },
+        ],
+      },
+    ],
+    students: [
+      {
+        studentId: { _id: "S01", name: "Noor" },
+        marks: { ARABIC: { CE: 16 } }, // TE not entered yet
+      },
+    ],
+  };
+
+  const res = computeSubjectWiseResultStats(exam, "0");
+  assert.equal(res.rows[0].isFailed, false);
+  assert.equal(res.rows[0].remark, "Passed");
+  assert.deepEqual(res.rows[0].subColumnValues, [
+    { name: "CE", value: 16, isFailed: false },
+    { name: "TE", value: "-", isFailed: false },
+  ]);
+});
