@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   getAdjacentResultStudents,
   resolveSwipeNavigationDirection,
+  isEditableEventTarget,
+  resolveArrowKeyDirection,
+  getKeyboardNavigatedStudentId,
 } from "../lib/marksResultNavigation.js";
 
 test("returns rank-ordered prev and next students and handles first/last boundaries", () => {
@@ -65,6 +68,85 @@ test("resolveSwipeNavigationDirection detects horizontal swipes and ignores vert
   // Horizontal scroll inside a wide table ignored
   assert.equal(
     resolveSwipeNavigationDirection({ x: 240, y: 300 }, { x: 120, y: 305 }, true),
+    null
+  );
+});
+
+test("isEditableEventTarget identifies inputs, textareas, selects, and contenteditable nodes", () => {
+  assert.equal(isEditableEventTarget(null), false);
+  assert.equal(isEditableEventTarget({ tagName: "BUTTON" }), false);
+  assert.equal(isEditableEventTarget({ tagName: "DIV" }), false);
+  assert.equal(isEditableEventTarget({ tagName: "INPUT" }), true);
+  assert.equal(isEditableEventTarget({ tagName: "textarea" }), true);
+  assert.equal(isEditableEventTarget({ tagName: "SELECT" }), true);
+  assert.equal(isEditableEventTarget({ tagName: "DIV", isContentEditable: true }), true);
+});
+
+test("resolveArrowKeyDirection handles ArrowLeft/ArrowRight and blocks modifiers, editable targets, and overlays", () => {
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowLeft" }), "prev");
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowRight" }), "next");
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowUp" }), null);
+  assert.equal(resolveArrowKeyDirection({ key: "Enter" }), null);
+
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowLeft", altKey: true }), null);
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowRight", ctrlKey: true }), null);
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowRight", metaKey: true }), null);
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowLeft", shiftKey: true }), null);
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowLeft", isEditable: true }), null);
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowRight", hasOpenOverlay: true }), null);
+  assert.equal(resolveArrowKeyDirection({ key: "ArrowRight", isDisabled: true }), null);
+});
+
+test("getKeyboardNavigatedStudentId resolves rank-ordered neighbor IDs and respects boundaries", () => {
+  const rankedStats = [
+    { studentId: "S10", studentName: "Amina", rank: 1 },
+    { studentId: "S03", studentName: "Bilal", rank: 2 },
+    { studentId: "S01", studentName: "Zaid", rank: 3 },
+  ];
+
+  // Moving right/left from middle student
+  assert.equal(
+    getKeyboardNavigatedStudentId({
+      eventOptions: { key: "ArrowRight" },
+      resultViewStats: rankedStats,
+      selectedStudentId: "S03",
+    }),
+    "S01"
+  );
+  assert.equal(
+    getKeyboardNavigatedStudentId({
+      eventOptions: { key: "ArrowLeft" },
+      resultViewStats: rankedStats,
+      selectedStudentId: "S03",
+    }),
+    "S10"
+  );
+
+  // Boundaries stay put (return null)
+  assert.equal(
+    getKeyboardNavigatedStudentId({
+      eventOptions: { key: "ArrowLeft" },
+      resultViewStats: rankedStats,
+      selectedStudentId: "S10",
+    }),
+    null
+  );
+  assert.equal(
+    getKeyboardNavigatedStudentId({
+      eventOptions: { key: "ArrowRight" },
+      resultViewStats: rankedStats,
+      selectedStudentId: "S01",
+    }),
+    null
+  );
+
+  // Disabled / input target returns null even inside valid range
+  assert.equal(
+    getKeyboardNavigatedStudentId({
+      eventOptions: { key: "ArrowRight", isEditable: true },
+      resultViewStats: rankedStats,
+      selectedStudentId: "S03",
+    }),
     null
   );
 });

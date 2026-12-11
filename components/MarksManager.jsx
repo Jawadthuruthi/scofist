@@ -26,6 +26,8 @@ import {
 import {
     getAdjacentResultStudents,
     resolveSwipeNavigationDirection,
+    isEditableEventTarget,
+    getKeyboardNavigatedStudentId,
 } from "@/lib/marksResultNavigation";
 import { computeSubjectWiseResultStats } from "@/lib/marksSubjectWiseResult";
 import { getSelectAllState, toggleSelectAllValues } from "@/lib/marksMultiSelect";
@@ -1545,6 +1547,58 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         }
     }, [selectedStudentForIndividual, resultExam, showResult, resultType]);
 
+    useEffect(() => {
+        if (
+            !showResult ||
+            resultType !== "individual" ||
+            !resultExam ||
+            !selectedStudentForIndividual
+        ) {
+            return;
+        }
+
+        const handleKeyDown = (e) => {
+            if (e.defaultPrevented) return;
+            const hasOpenOverlay = Boolean(
+                isSubjectDialogOpen ||
+                    isGradingDialogOpen ||
+                    document.querySelector(
+                        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-expanded="true"][role="combobox"], [data-radix-popper-content-wrapper]'
+                    )
+            );
+            const nextStudentId = getKeyboardNavigatedStudentId({
+                eventOptions: {
+                    key: e.key,
+                    ctrlKey: e.ctrlKey,
+                    metaKey: e.metaKey,
+                    altKey: e.altKey,
+                    shiftKey: e.shiftKey,
+                    isEditable: isEditableEventTarget(e.target),
+                    hasOpenOverlay,
+                    isDisabled: downloadingIndividual,
+                },
+                resultViewStats,
+                selectedStudentId: selectedStudentForIndividual,
+            });
+            if (nextStudentId) {
+                e.preventDefault();
+                setSelectedStudentForIndividual(nextStudentId);
+            }
+        };
+
+        window.addEventListener("keydown", handleKeyDown);
+        return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [
+        showResult,
+        resultType,
+        resultExam,
+        selectedStudentForIndividual,
+        downloadingIndividual,
+        isSubjectDialogOpen,
+        isGradingDialogOpen,
+        resultViewStats,
+    ]);
+
     const getRemarkTextClass = (status) => {
         if (status === "Passed") {
             return "text-emerald-700 dark:text-emerald-400 print:text-emerald-800";
@@ -2539,7 +2593,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     size="icon"
                                                     onClick={() => prevStudent && setSelectedStudentForIndividual(prevStudent.studentId)}
                                                     disabled={!prevStudent || downloadingIndividual}
-                                                    title={prevStudent ? `Previous: ${prevStudent.studentName} (Rank ${prevStudent.rank})` : "No previous result"}
+                                                    title={prevStudent ? `Previous: ${prevStudent.studentName} (Rank ${prevStudent.rank}) — Left Arrow` : "No previous result"}
                                                     aria-label="Previous result"
                                                     className="hidden sm:inline-flex h-10 w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
                                                 >
@@ -2923,7 +2977,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     size="icon"
                                                     onClick={() => nextStudent && setSelectedStudentForIndividual(nextStudent.studentId)}
                                                     disabled={!nextStudent || downloadingIndividual}
-                                                    title={nextStudent ? `Next: ${nextStudent.studentName} (Rank ${nextStudent.rank})` : "No next result"}
+                                                    title={nextStudent ? `Next: ${nextStudent.studentName} (Rank ${nextStudent.rank}) — Right Arrow` : "No next result"}
                                                     aria-label="Next result"
                                                     className="hidden sm:inline-flex h-10 w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
                                                 >
