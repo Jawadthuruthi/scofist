@@ -6,6 +6,7 @@ import {
   resolveExamRemark,
   evaluateSingleSubjectResult,
   filterPopulatedSubjects,
+  buildIndividualResultFilename,
 } from "../lib/marksResults.js";
 
 test("hasEnteredMark distinguishes blank values from numeric marks including 0", () => {
@@ -268,4 +269,19 @@ test("per-student filterPopulatedSubjects omits subjects with no mark entered fo
   assert.equal(studentEval.total, 150);
   assert.equal(studentEval.maxTotal, 200);
   assert.equal(studentEval.hasFailed, false);
+});
+
+test("buildIndividualResultFilename creates unique sanitized PNG filenames", () => {
+  assert.equal(
+    buildIndividualResultFilename("Amina P.", "S101", "Mid Term 2026"),
+    "Amina_P_S101_Mid_Term_2026_Result.png"
+  );
+  assert.equal(
+    buildIndividualResultFilename("Muhammed", "ADM-02", "Final"),
+    "Muhammed_ADM-02_Final_Result.png"
+  );
+  assert.equal(
+    buildIndividualResultFilename("", "", ""),
+    "Student_Result_Result.png"
+  );
 });

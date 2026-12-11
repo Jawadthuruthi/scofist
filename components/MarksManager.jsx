@@ -11,7 +11,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Trash2, Save, Plus, Printer, Trophy, Edit, Settings, X, User, Check, Minus, ChevronsUpDown, Search, FileSpreadsheet, Lock, Unlock, Eye, EyeOff, AlertTriangle, Loader2, Download, ChevronLeft, ChevronRight } from "lucide-react";
+import { Trash2, Save, Plus, Printer, Trophy, Edit, Settings, X, User, Check, Minus, ChevronsUpDown, ChevronDown, Users, Search, FileSpreadsheet, Lock, Unlock, Eye, EyeOff, AlertTriangle, Loader2, Download, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { sortClasses } from "@/lib/utils";
 import {
@@ -35,6 +35,7 @@ import {
     evaluateStudentSubjects,
     resolveExamRemark,
     filterPopulatedSubjects,
+    buildIndividualResultFilename,
 } from "@/lib/marksResults";
 import Cookies from "js-cookie";
 import { useReactToPrint } from "react-to-print";
@@ -60,6 +61,12 @@ import {
     DialogFooter,
     DialogClose,
 } from "@/components/ui/dialog";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 // ─── Multi-Select Dropdown ────────────────────────────────────────────────────
 function MultiSelect({ options = [], selected = [], onChange, placeholder = "Select...", disabled = false, showSelectAll = false }) {
@@ -340,11 +347,25 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     const printRef = useRef(null);
     const individualCardRef = useRef(null);
     const individualTouchStartRef = useRef(null);
+    const renderWaiterRef = useRef(null);
+    const bulkAbortRef = useRef(false);
     const fileInputRef = useRef(null);
     const [downloadingIndividual, setDownloadingIndividual] = useState(false);
+    const [bulkDownloadProgress, setBulkDownloadProgress] = useState(null);
     const [preserveUnselectedExamStudents, setPreserveUnselectedExamStudents] = useState(false);
     const clientRole = Cookies.get("active-role");
     const activeRole = serverRole || clientRole;
+
+    useEffect(() => {
+        return () => {
+            bulkAbortRef.current = true;
+            if (renderWaiterRef.current) {
+                const { reject } = renderWaiterRef.current;
+                renderWaiterRef.current = null;
+                reject(new Error("Component unmounted"));
+            }
+        };
+    }, []);
 
     const handleFileUpload = async (e) => {
         const file = e.target.files?.[0];
@@ -1087,15 +1108,19 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
         );
     };
 
-    const handleDownloadIndividual = async () => {
-        const cardEl = individualCardRef.current;
-        if (!cardEl || downloadingIndividual) return;
+    const triggerBlobDownload = (blob, filename) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.download = filename;
+        link.href = url;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
 
-        const stat = resultViewStats.find(s => s.studentId === selectedStudentForIndividual);
+    const captureIndividualCardBlob = async (cardEl, html2canvas) => {
         const originalSvgs = Array.from(cardEl.querySelectorAll("svg"));
-        const toastId = toast.loading("Preparing result download...");
-        setDownloadingIndividual(true);
-
         try {
             originalSvgs.forEach((svg, idx) => {
                 svg.setAttribute("data-icon-idx", String(idx));
@@ -1129,7 +1154,6 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                     ? computedBg
                     : defaultBg;
 
-            const html2canvas = (await import("html2canvas")).default;
             const viewportWidth = typeof window !== "undefined" ? window.innerWidth : captureWidth;
 
             const canvas = await html2canvas(cardEl, {
@@ -1216,24 +1240,142 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                 },
             });
 
-            const safeStudent = String(stat?.studentName || "Student").trim().replace(/[^a-zA-Z0-9_-]+/g, "_");
-            const safeExam = String(resultExam?.examName || "Result").trim().replace(/[^a-zA-Z0-9_-]+/g, "_");
-            const link = document.createElement("a");
-            link.download = `${safeStudent}_${safeExam}_Result.png`;
-            link.href = canvas.toDataURL("image/png");
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+            if (!blob) {
+                throw new Error("Failed to encode result PNG");
+            }
+            return blob;
+        } finally {
+            originalSvgs.forEach((svg) => {
+                svg.removeAttribute("data-icon-idx");
+            });
+        }
+    };
 
+    const waitForStudentCardRender = (studentId) => {
+        const expectedId = String(studentId);
+        if (
+            individualCardRef.current &&
+            individualCardRef.current.getAttribute("data-student-id") === expectedId
+        ) {
+            return new Promise((resolve) => {
+                requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve(individualCardRef.current))
+                );
+            });
+        }
+
+        return new Promise((resolve, reject) => {
+            const timeoutId = setTimeout(() => {
+                if (renderWaiterRef.current?.studentId === expectedId) {
+                    renderWaiterRef.current = null;
+                    reject(new Error(`Timed out rendering result for student ${expectedId}`));
+                }
+            }, 5000);
+
+            renderWaiterRef.current = {
+                studentId: expectedId,
+                resolve: (el) => {
+                    clearTimeout(timeoutId);
+                    resolve(el);
+                },
+                reject: (err) => {
+                    clearTimeout(timeoutId);
+                    reject(err);
+                },
+            };
+            setSelectedStudentForIndividual(studentId);
+        });
+    };
+
+    const handleDownloadIndividual = async () => {
+        const cardEl = individualCardRef.current;
+        if (!cardEl || downloadingIndividual) return;
+
+        const stat = resultViewStats.find(s => s.studentId === selectedStudentForIndividual);
+        const toastId = toast.loading("Preparing result download...");
+        setDownloadingIndividual(true);
+
+        try {
+            const html2canvas = (await import("html2canvas")).default;
+            const blob = await captureIndividualCardBlob(cardEl, html2canvas);
+            const filename = buildIndividualResultFilename(
+                stat?.studentName,
+                stat?.studentId,
+                resultExam?.examName
+            );
+            triggerBlobDownload(blob, filename);
             toast.success("Result downloaded successfully!", { id: toastId });
         } catch (error) {
             console.error("Failed to download individual result:", error);
             toast.error("Failed to download result image", { id: toastId });
         } finally {
-            originalSvgs.forEach((svg) => {
-                svg.removeAttribute("data-icon-idx");
-            });
             setDownloadingIndividual(false);
+        }
+    };
+
+    const handleDownloadAllIndividual = async () => {
+        if (downloadingIndividual || resultViewStats.length === 0) return;
+
+        const studentsToDownload = [...resultViewStats];
+        const previousStudentId = selectedStudentForIndividual;
+        const total = studentsToDownload.length;
+        bulkAbortRef.current = false;
+        setDownloadingIndividual(true);
+        setBulkDownloadProgress({ current: 0, total });
+        const toastId = toast.loading(`Preparing 0/${total} results...`);
+        let downloadedCount = 0;
+
+        try {
+            const html2canvas = (await import("html2canvas")).default;
+
+            for (let i = 0; i < total; i++) {
+                if (bulkAbortRef.current) break;
+
+                const st = studentsToDownload[i];
+                setBulkDownloadProgress({ current: i + 1, total });
+                toast.loading(`Downloading ${i + 1}/${total}: ${st.studentName}...`, {
+                    id: toastId,
+                });
+
+                const cardEl = await waitForStudentCardRender(st.studentId);
+                if (bulkAbortRef.current || !cardEl) break;
+
+                const blob = await captureIndividualCardBlob(cardEl, html2canvas);
+                if (bulkAbortRef.current) break;
+
+                const filename = buildIndividualResultFilename(
+                    st.studentName,
+                    st.studentId,
+                    resultExam?.examName
+                );
+                triggerBlobDownload(blob, filename);
+                downloadedCount += 1;
+
+                if (i < total - 1 && !bulkAbortRef.current) {
+                    await new Promise((resolve) => setTimeout(resolve, 250));
+                }
+            }
+
+            if (bulkAbortRef.current) {
+                toast.info(`Download stopped (${downloadedCount}/${total} saved).`, { id: toastId });
+            } else {
+                toast.success(`Downloaded ${downloadedCount} result(s)!`, { id: toastId });
+            }
+        } catch (error) {
+            if (bulkAbortRef.current) {
+                toast.info(`Download stopped (${downloadedCount}/${total} saved).`, { id: toastId });
+            } else {
+                console.error("Failed to download all individual results:", error);
+                toast.error(`Failed after ${downloadedCount}/${total} downloads`, { id: toastId });
+            }
+        } finally {
+            renderWaiterRef.current = null;
+            setBulkDownloadProgress(null);
+            setDownloadingIndividual(false);
+            if (!bulkAbortRef.current) {
+                setSelectedStudentForIndividual(previousStudentId);
+            }
         }
     };
 
@@ -1254,7 +1396,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     const handleIndividualTouchEnd = (e, prevStudent, nextStudent) => {
         const start = individualTouchStartRef.current;
         individualTouchStartRef.current = null;
-        if (!start || !e.changedTouches || e.changedTouches.length === 0) return;
+        if (downloadingIndividual || !start || !e.changedTouches || e.changedTouches.length === 0) return;
 
         const endPoint = {
             x: e.changedTouches[0].clientX,
@@ -1380,6 +1522,28 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
 
     const resultViewStats = computeResultStats(resultExam);
     const hasAnySubColsResult = (resultExam?.subjects || []).some(s => (s.subColumns || []).length > 0);
+
+    useEffect(() => {
+        if (!showResult || resultType !== "individual") {
+            bulkAbortRef.current = true;
+            if (renderWaiterRef.current) {
+                const { reject } = renderWaiterRef.current;
+                renderWaiterRef.current = null;
+                reject(new Error("Result view closed"));
+            }
+            return;
+        }
+
+        if (renderWaiterRef.current && individualCardRef.current) {
+            const renderedId = individualCardRef.current.getAttribute("data-student-id");
+            if (renderedId === String(renderWaiterRef.current.studentId)) {
+                const { resolve } = renderWaiterRef.current;
+                renderWaiterRef.current = null;
+                const el = individualCardRef.current;
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve(el)));
+            }
+        }
+    }, [selectedStudentForIndividual, resultExam, showResult, resultType]);
 
     const getRemarkTextClass = (status) => {
         if (status === "Passed") {
@@ -1969,22 +2133,48 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                         {resultExam && (
                             <div className="flex gap-2">
                                 {resultType === "individual" && (
-                                    <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-8 py-0 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900"
-                                        onClick={handleDownloadIndividual}
-                                        disabled={!selectedStudentForIndividual || downloadingIndividual}
-                                    >
-                                        {downloadingIndividual ? (
-                                            <Loader2 className="w-3.5 h-3.5 sm:mr-1.5 animate-spin" />
-                                        ) : (
-                                            <Download className="w-3.5 h-3.5 sm:mr-1.5" />
-                                        )}
-                                        <span className="hidden sm:inline">
-                                            {downloadingIndividual ? "Downloading..." : "Download"}
-                                        </span>
-                                    </Button>
+                                    <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-8 py-0 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900"
+                                                disabled={downloadingIndividual || resultViewStats.length === 0}
+                                            >
+                                                {downloadingIndividual ? (
+                                                    <Loader2 className="w-3.5 h-3.5 sm:mr-1.5 animate-spin" />
+                                                ) : (
+                                                    <Download className="w-3.5 h-3.5 sm:mr-1.5" />
+                                                )}
+                                                <span className="hidden sm:inline">
+                                                    {bulkDownloadProgress
+                                                        ? `Downloading (${bulkDownloadProgress.current}/${bulkDownloadProgress.total})`
+                                                        : downloadingIndividual
+                                                            ? "Downloading..."
+                                                            : "Download"}
+                                                </span>
+                                                <ChevronDown className="w-3.5 h-3.5 ml-1 opacity-70" />
+                                            </Button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="end" className="w-56">
+                                            <DropdownMenuItem
+                                                onClick={handleDownloadIndividual}
+                                                disabled={!selectedStudentForIndividual || downloadingIndividual}
+                                                className="cursor-pointer"
+                                            >
+                                                <Download className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                                                <span>Download Current Result</span>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                onClick={handleDownloadAllIndividual}
+                                                disabled={resultViewStats.length === 0 || downloadingIndividual}
+                                                className="cursor-pointer"
+                                            >
+                                                <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                                                <span>Download All ({resultViewStats.length})</span>
+                                            </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
                                 )}
                                 {activeRole === "College Admin" && (
                                     <Button
@@ -2335,12 +2525,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         });
 
                                         const totalRemark = getTotalRemarkDisplay(individualRemark);
-                                        const institutionMeta = [
-                                            institutionData?.address,
-                                            institutionData?.contact?.primaryPhone,
-                                        ]
-                                            .filter(Boolean)
-                                            .join(" • ");
+                                        const institutionMeta = institutionData?.address || "";
 
                                         return (
                                             <div
@@ -2353,7 +2538,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     variant="outline"
                                                     size="icon"
                                                     onClick={() => prevStudent && setSelectedStudentForIndividual(prevStudent.studentId)}
-                                                    disabled={!prevStudent}
+                                                    disabled={!prevStudent || downloadingIndividual}
                                                     title={prevStudent ? `Previous: ${prevStudent.studentName} (Rank ${prevStudent.rank})` : "No previous result"}
                                                     aria-label="Previous result"
                                                     className="hidden sm:inline-flex h-10 w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
@@ -2364,23 +2549,24 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                 <div
                                                     ref={individualCardRef}
                                                     data-individual-card="true"
+                                                    data-student-id={String(stat.studentId)}
                                                     className="border-2 border-teal-900/25 dark:border-teal-600/35 rounded-lg w-full sm:flex-1 sm:min-w-0 max-w-3xl shadow-sm bg-white dark:bg-slate-950 p-1.5 sm:p-2 relative print-poster"
                                                 >
                                                     <div className="border border-amber-600/35 dark:border-amber-500/25 rounded-md p-4 sm:p-7 space-y-5 print:p-5">
                                                         {/* ── Classic Institutional Masthead ────────────── */}
                                                         <div className="text-center space-y-2 pb-1">
-                                                            <div className="flex flex-row items-center justify-center gap-3 sm:gap-4">
+                                                            <div className="flex flex-row items-center justify-center gap-2.5 sm:gap-4">
                                                                 {institutionData?.logo?.url && (
                                                                     <img
                                                                         src={institutionData.logo.url}
                                                                         alt="Institution Logo"
-                                                                        className="w-12 h-12 sm:w-16 sm:h-16 object-contain shrink-0"
+                                                                        className="w-9 h-9 sm:w-16 sm:h-16 object-contain shrink-0"
                                                                     />
                                                                 )}
                                                                 <div className={`min-w-0 ${institutionData?.logo?.url ? "text-left" : "text-center"}`}>
                                                                     <h2
                                                                         data-download-title="true"
-                                                                        className="text-sm sm:text-xl font-bold uppercase tracking-wide text-teal-950 dark:text-teal-50 leading-snug"
+                                                                        className="text-base sm:text-2xl font-bold uppercase tracking-normal sm:tracking-wide text-teal-950 dark:text-teal-50 leading-snug"
                                                                     >
                                                                         {renderInstitutionName(institutionData?.name || institutionName)}
                                                                     </h2>
@@ -2468,7 +2654,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                 <table className="w-full text-left border-collapse text-xs sm:text-sm print:text-xs">
                                                                     <thead className="sticky top-0 z-10 bg-teal-50 text-teal-950 dark:bg-teal-950/90 dark:text-teal-50 print:static print:bg-slate-100 print:text-black">
                                                                         <tr className="border-b-2 border-teal-900/20 dark:border-teal-700">
-                                                                            <th className="w-10 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Sl.</th>
+                                                                            <th className="hidden sm:table-cell print:table-cell w-10 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Sl.</th>
                                                                             <th className="px-3 py-2.5 text-left border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Subject</th>
                                                                             {uniqueSubColNames.map(name => (
                                                                                 <th key={name} className="px-2.5 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">{name}</th>
@@ -2495,7 +2681,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                     key={i}
                                                                                     className="odd:bg-white even:bg-teal-50/25 dark:odd:bg-slate-950 dark:even:bg-teal-950/15 print:even:bg-transparent"
                                                                                 >
-                                                                                    <td className="px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums font-medium">
+                                                                                    <td className="hidden sm:table-cell print:table-cell px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums font-medium">
                                                                                         {i + 1}
                                                                                     </td>
                                                                                     <td className="px-3 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 font-semibold text-slate-900 dark:text-slate-100 break-words">
@@ -2543,7 +2729,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                             </>
                                                                                         ) : "-"}
                                                                                     </td>
-                                                                                    <td className={`px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-bold whitespace-nowrap ${textClass}`}>
+                                                                                    <td className={`px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-normal whitespace-nowrap ${textClass}`}>
                                                                                         {remarkText}
                                                                                     </td>
                                                                                 </tr>
@@ -2552,7 +2738,8 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                     </tbody>
                                                                     <tfoot>
                                                                         <tr className="border-t-2 border-teal-900/20 dark:border-teal-700 bg-teal-50/60 dark:bg-teal-950/40 font-bold print:bg-slate-100">
-                                                                            <td colSpan={2} className="px-3 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-xs uppercase tracking-wider text-teal-950 dark:text-teal-100">
+                                                                            <td className="hidden sm:table-cell print:table-cell px-2 py-2.5" aria-hidden="true" />
+                                                                            <td className="px-3 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-xs uppercase tracking-wider text-teal-950 dark:text-teal-100">
                                                                                 Total
                                                                             </td>
                                                                             {uniqueSubColNames.map(name => {
@@ -2589,7 +2776,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                 <table className="w-full text-left border-collapse text-xs sm:text-sm print:text-xs">
                                                                     <thead className="sticky top-0 z-10 bg-teal-50 text-teal-950 dark:bg-teal-950/90 dark:text-teal-50 print:static print:bg-slate-100 print:text-black">
                                                                         <tr className="border-b-2 border-teal-900/20 dark:border-teal-700">
-                                                                            <th className="w-10 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Sl.</th>
+                                                                            <th className="hidden sm:table-cell print:table-cell w-10 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Sl.</th>
                                                                             <th className="px-3 py-2.5 text-left border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Subject</th>
                                                                             <th className="w-14 sm:w-20 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
                                                                                 <span className="block sm:inline print:inline">Max</span>{" "}
@@ -2623,7 +2810,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                     key={i}
                                                                                     className="odd:bg-white even:bg-teal-50/25 dark:odd:bg-slate-950 dark:even:bg-teal-950/15 print:even:bg-transparent"
                                                                                 >
-                                                                                    <td className="px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums font-medium">
+                                                                                    <td className="hidden sm:table-cell print:table-cell px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums font-medium">
                                                                                         {i + 1}
                                                                                     </td>
                                                                                     <td className="px-3 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 font-semibold text-slate-900 dark:text-slate-100 break-words">
@@ -2644,7 +2831,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                     >
                                                                                         {hasMark ? markVal : "-"}
                                                                                     </td>
-                                                                                    <td className={`px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-bold whitespace-nowrap ${textClass}`}>
+                                                                                    <td className={`px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-normal whitespace-nowrap ${textClass}`}>
                                                                                         {remarkText}
                                                                                     </td>
                                                                                 </tr>
@@ -2653,7 +2840,8 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                     </tbody>
                                                                     <tfoot>
                                                                         <tr className="border-t-2 border-teal-900/20 dark:border-teal-700 bg-teal-50/60 dark:bg-teal-950/40 font-bold print:bg-slate-100">
-                                                                            <td colSpan={2} className="px-3 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-xs uppercase tracking-wider text-teal-950 dark:text-teal-100">
+                                                                            <td className="hidden sm:table-cell print:table-cell px-2 py-2.5" aria-hidden="true" />
+                                                                            <td className="px-3 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-xs uppercase tracking-wider text-teal-950 dark:text-teal-100">
                                                                                 Total
                                                                             </td>
                                                                             <td className="px-2 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-center tabular-nums">
@@ -2679,7 +2867,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                             <div className="grid grid-cols-3 divide-x divide-teal-900/15 dark:divide-teal-800/50 rounded-md border border-teal-900/15 dark:border-teal-800/50 bg-teal-50/40 dark:bg-teal-950/20 print:border-slate-400 print:bg-transparent">
                                                                 <div className="px-3 py-2.5 text-center">
                                                                     <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-900/70 dark:text-teal-300/80">
-                                                                        Aggregate Marks
+                                                                        Total Marks
                                                                     </div>
                                                                     <div className="mt-0.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-50 tabular-nums">
                                                                         {individualTotal}{" "}
@@ -2734,7 +2922,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     variant="outline"
                                                     size="icon"
                                                     onClick={() => nextStudent && setSelectedStudentForIndividual(nextStudent.studentId)}
-                                                    disabled={!nextStudent}
+                                                    disabled={!nextStudent || downloadingIndividual}
                                                     title={nextStudent ? `Next: ${nextStudent.studentName} (Rank ${nextStudent.rank})` : "No next result"}
                                                     aria-label="Next result"
                                                     className="hidden sm:inline-flex h-10 w-10 rounded-full shrink-0 shadow-sm bg-background/90 hover:bg-accent disabled:opacity-40 print:hidden"
