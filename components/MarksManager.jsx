@@ -2555,15 +2555,15 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     <div className="border border-amber-600/35 dark:border-amber-500/25 rounded-md p-4 sm:p-7 space-y-5 print:p-5">
                                                         {/* ── Classic Institutional Masthead ────────────── */}
                                                         <div className="text-center space-y-2 pb-1">
-                                                            <div className="flex flex-row items-center justify-center gap-2.5 sm:gap-4">
+                                                            <div className="flex flex-row items-center justify-center gap-2 sm:gap-4">
                                                                 {institutionData?.logo?.url && (
                                                                     <img
                                                                         src={institutionData.logo.url}
                                                                         alt="Institution Logo"
-                                                                        className="w-9 h-9 sm:w-16 sm:h-16 object-contain shrink-0"
+                                                                        className="w-7 h-7 sm:w-16 sm:h-16 print:w-16 print:h-16 object-contain shrink-0"
                                                                     />
                                                                 )}
-                                                                <div className={`min-w-0 ${institutionData?.logo?.url ? "text-left" : "text-center"}`}>
+                                                                <div className="min-w-0 text-center">
                                                                     <h2
                                                                         data-download-title="true"
                                                                         className="text-base sm:text-2xl font-bold uppercase tracking-normal sm:tracking-wide text-teal-950 dark:text-teal-50 leading-snug"
@@ -2655,12 +2655,12 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                     <thead className="sticky top-0 z-10 bg-teal-50 text-teal-950 dark:bg-teal-950/90 dark:text-teal-50 print:static print:bg-slate-100 print:text-black">
                                                                         <tr className="border-b-2 border-teal-900/20 dark:border-teal-700">
                                                                             <th className="hidden sm:table-cell print:table-cell w-10 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Sl.</th>
-                                                                            <th className="px-3 py-2.5 text-left border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Subject</th>
+                                                                            <th className="min-w-[115px] sm:min-w-0 print:min-w-0 px-2.5 sm:px-3 print:px-3 py-2.5 text-left border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Subject</th>
                                                                             {uniqueSubColNames.map(name => (
                                                                                 <th key={name} className="px-2.5 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">{name}</th>
                                                                             ))}
                                                                             <th className="px-2.5 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">Total</th>
-                                                                            <th className="w-24 px-2.5 py-2.5 text-center print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Status</th>
+                                                                            <th className="w-14 sm:w-24 print:w-24 px-1 sm:px-2.5 print:px-2.5 py-2.5 text-center print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-normal sm:tracking-wider print:tracking-wider">Status</th>
                                                                         </tr>
                                                                     </thead>
                                                                     <tbody>
@@ -2684,7 +2684,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                     <td className="hidden sm:table-cell print:table-cell px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums font-medium">
                                                                                         {i + 1}
                                                                                     </td>
-                                                                                    <td className="px-3 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 font-semibold text-slate-900 dark:text-slate-100 break-words">
+                                                                                    <td className="px-2.5 sm:px-3 print:px-3 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 font-semibold text-slate-900 dark:text-slate-100 break-words">
                                                                                         {subjName}
                                                                                     </td>
                                                                                     {uniqueSubColNames.map(name => {
@@ -2729,7 +2729,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                             </>
                                                                                         ) : "-"}
                                                                                     </td>
-                                                                                    <td className={`px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-normal whitespace-nowrap ${textClass}`}>
+                                                                                    <td className={`px-1 sm:px-2.5 print:px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-normal whitespace-nowrap ${textClass}`}>
                                                                                         {remarkText}
                                                                                     </td>
                                                                                 </tr>
@@ -2766,7 +2766,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                 <span>{individualTotal}</span>{" "}
                                                                                 <span className="text-[11px] font-medium text-muted-foreground">/ {individualMaxTotal}</span>
                                                                             </td>
-                                                                            <td className={`px-2.5 py-2.5 text-center font-bold whitespace-nowrap ${totalRemark.textClass}`}>
+                                                                            <td className={`px-1 sm:px-2.5 print:px-2.5 py-2.5 text-center font-bold sm:whitespace-nowrap print:whitespace-nowrap ${totalRemark.textClass}`}>
                                                                                 {totalRemark.text}
                                                                             </td>
                                                                         </tr>
@@ -2777,7 +2777,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                     <thead className="sticky top-0 z-10 bg-teal-50 text-teal-950 dark:bg-teal-950/90 dark:text-teal-50 print:static print:bg-slate-100 print:text-black">
                                                                         <tr className="border-b-2 border-teal-900/20 dark:border-teal-700">
                                                                             <th className="hidden sm:table-cell print:table-cell w-10 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Sl.</th>
-                                                                            <th className="px-3 py-2.5 text-left border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Subject</th>
+                                                                            <th className="min-w-[115px] sm:min-w-0 print:min-w-0 px-2.5 sm:px-3 print:px-3 py-2.5 text-left border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Subject</th>
                                                                             <th className="w-14 sm:w-20 px-2 py-2.5 text-center border-r border-teal-900/10 dark:border-teal-800/60 print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
                                                                                 <span className="block sm:inline print:inline">Max</span>{" "}
                                                                                 <span className="block sm:inline print:inline">Mark</span>
@@ -2790,7 +2790,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                 <span className="block sm:inline print:inline">Marks</span>{" "}
                                                                                 <span className="block sm:inline print:inline">Obtained</span>
                                                                             </th>
-                                                                            <th className="w-24 px-2.5 py-2.5 text-center print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">Status</th>
+                                                                            <th className="w-14 sm:w-24 print:w-24 px-1 sm:px-2.5 print:px-2.5 py-2.5 text-center print:border-slate-400 text-[10px] sm:text-[11px] font-bold uppercase tracking-normal sm:tracking-wider print:tracking-wider">Status</th>
                                                                         </tr>
                                                                     </thead>
                                                                     <tbody>
@@ -2813,7 +2813,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                     <td className="hidden sm:table-cell print:table-cell px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums font-medium">
                                                                                         {i + 1}
                                                                                     </td>
-                                                                                    <td className="px-3 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 font-semibold text-slate-900 dark:text-slate-100 break-words">
+                                                                                    <td className="px-2.5 sm:px-3 print:px-3 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 font-semibold text-slate-900 dark:text-slate-100 break-words">
                                                                                         {subjName}
                                                                                     </td>
                                                                                     <td className="px-2 py-2.5 border-b border-r border-slate-200/80 dark:border-slate-800 text-center text-muted-foreground tabular-nums">
@@ -2831,7 +2831,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                                     >
                                                                                         {hasMark ? markVal : "-"}
                                                                                     </td>
-                                                                                    <td className={`px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-normal whitespace-nowrap ${textClass}`}>
+                                                                                    <td className={`px-1 sm:px-2.5 print:px-2.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 text-center font-normal whitespace-nowrap ${textClass}`}>
                                                                                         {remarkText}
                                                                                     </td>
                                                                                 </tr>
@@ -2853,7 +2853,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                             <td className="px-2 py-2.5 border-r border-teal-900/10 dark:border-teal-800/60 text-center tabular-nums">
                                                                                 {individualTotal}
                                                                             </td>
-                                                                            <td className={`px-2.5 py-2.5 text-center font-bold whitespace-nowrap ${totalRemark.textClass}`}>
+                                                                            <td className={`px-1 sm:px-2.5 print:px-2.5 py-2.5 text-center font-bold sm:whitespace-nowrap print:whitespace-nowrap ${totalRemark.textClass}`}>
                                                                                 {totalRemark.text}
                                                                             </td>
                                                                         </tr>
