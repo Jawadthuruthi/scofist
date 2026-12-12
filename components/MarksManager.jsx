@@ -39,6 +39,17 @@ import {
     filterPopulatedSubjects,
     buildIndividualResultFilename,
 } from "@/lib/marksResults";
+import ResultColumnManager from "@/components/ResultColumnManager";
+import {
+    MARK_ENTRY_FROZEN_COLUMNS,
+    RESULT_FROZEN_COLUMN_SPECS,
+    computeFrozenColumnsLayout,
+    buildResultColumnDefinitions,
+    isResultColumnVisible,
+    toggleResultColumnVisibility,
+    toggleAllResultColumnsVisibility,
+    getResultColumnSelectionSummary,
+} from "@/lib/marksTableColumns";
 import Cookies from "js-cookie";
 import { useReactToPrint } from "react-to-print";
 import { ComboBox } from "@/components/ui/combobox";
@@ -334,6 +345,10 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     const [resultType, setResultType] = useState("class-wise");
     const [selectedStudentForIndividual, setSelectedStudentForIndividual] = useState("");
     const [selectedSubjectForResult, setSelectedSubjectForResult] = useState("");
+    const [resultHiddenColsByType, setResultHiddenColsByType] = useState({
+        "class-wise": {},
+        "subject-wise": {},
+    });
     const [institutionName, setInstitutionName] = useState("");
     const [institutionData, setInstitutionData] = useState({});
     const [showSavedPopup, setShowSavedPopup] = useState(false);
@@ -1523,7 +1538,56 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
     };
 
     const resultViewStats = computeResultStats(resultExam);
-    const hasAnySubColsResult = (resultExam?.subjects || []).some(s => (s.subColumns || []).length > 0);
+
+    useEffect(() => {
+        setResultHiddenColsByType({
+            "class-wise": {},
+            "subject-wise": {},
+        });
+    }, [resultExam?._id]);
+
+    const currentResultHiddenCols = resultHiddenColsByType[resultType] || {};
+    const resultColumnDefinitions = buildResultColumnDefinitions({
+        resultType,
+        resultExam,
+        selectedSubjectIndex: selectedSubjectForResult,
+        subjectWiseSubject: subjectWiseResult.subject,
+    });
+    const resultColumnSummary = getResultColumnSelectionSummary(
+        resultColumnDefinitions,
+        currentResultHiddenCols
+    );
+    const isTabularResultView =
+        resultType === "class-wise" ||
+        (resultType === "subject-wise" && Boolean(subjectWiseResult.subject));
+    const hasNoVisibleResultColumns =
+        isTabularResultView &&
+        resultColumnDefinitions.length > 0 &&
+        resultColumnSummary.visibleCount === 0;
+
+    const handleToggleResultColumn = (columnId) => {
+        setResultHiddenColsByType((prev) => ({
+            ...prev,
+            [resultType]: toggleResultColumnVisibility(prev[resultType] || {}, columnId),
+        }));
+    };
+
+    const handleToggleAllResultColumns = () => {
+        setResultHiddenColsByType((prev) => ({
+            ...prev,
+            [resultType]: toggleAllResultColumnsVisibility(
+                resultColumnDefinitions,
+                prev[resultType] || {}
+            ),
+        }));
+    };
+
+    const handleResetResultColumns = () => {
+        setResultHiddenColsByType((prev) => ({
+            ...prev,
+            [resultType]: {},
+        }));
+    };
 
     useEffect(() => {
         if (!showResult || resultType !== "individual") {
@@ -1607,6 +1671,168 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
             return "text-rose-700 dark:text-rose-400 print:text-rose-800";
         }
         return "text-teal-900 dark:text-teal-300 print:text-black";
+    };
+
+    const FROZEN_RIGHT_SHADOW =
+        "shadow-[2px_0_5px_-2px_rgba(0,0,0,0.12)] dark:shadow-[2px_0_5px_-2px_rgba(0,0,0,0.45)] print:!shadow-none";
+
+    const getResultFrozenBodyBg = (rank) => {
+        if (rank === 1) return "bg-yellow-50 dark:bg-yellow-950";
+        if (rank === 2) return "bg-slate-50 dark:bg-slate-900";
+        if (rank === 3) return "bg-orange-50 dark:bg-orange-950";
+        return "bg-background group-hover:bg-zinc-50 dark:group-hover:bg-zinc-900";
+    };
+
+    const getFrozenCellProps = (
+        layoutEntry,
+        {
+            isHeader = false,
+            bodyBg = "bg-background group-hover:bg-zinc-50 dark:group-hover:bg-zinc-900",
+        } = {}
+    ) => {
+        if (!layoutEntry?.visible) {
+            return { className: "", style: undefined };
+        }
+        const widthStyle =
+            typeof layoutEntry.width === "number"
+                ? {
+                      width: `${layoutEntry.width}px`,
+                      minWidth: `${layoutEntry.width}px`,
+                      maxWidth: `${layoutEntry.width}px`,
+                  }
+                : {};
+        return {
+            className: `sticky ${
+                isHeader ? "z-30 bg-muted print:!bg-gray-100" : `z-10 ${bodyBg} print:!bg-transparent`
+            } ${
+                layoutEntry.isLastFrozen ? FROZEN_RIGHT_SHADOW : ""
+            } print:!static print:!left-auto print:!w-auto print:!min-w-0 print:!max-w-none`,
+            style: {
+                left: `${layoutEntry.left}px`,
+                ...widthStyle,
+            },
+        };
+    };
+
+    const RESULT_TABLE_PRINT_CSS = `
+        @media print {
+            @page { size: auto; margin: 10mm; }
+            html, body { width: 100% !important; max-width: 100% !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; background: white !important; overflow: visible !important; }
+            * { overflow: visible !important; -webkit-overflow-scrolling: auto !important; }
+            table { width: 100% !important; border-collapse: collapse !important; border-spacing: 0 !important; font-size: 9pt !important; }
+            th, td { position: static !important; left: auto !important; box-shadow: none !important; border: 0.5pt solid black !important; padding: 3px 6px !important; line-height: 1.2 !important; background-color: transparent !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; white-space: normal !important; word-break: break-word !important; }
+            tr { break-inside: avoid; }
+        }
+    `;
+
+    const renderNoVisibleResultColumns = () => (
+        <div className="py-12 px-4 text-center text-sm text-muted-foreground border rounded bg-muted/10 print:hidden">
+            <p className="font-medium text-foreground">No columns selected</p>
+            <p className="text-xs mt-1">
+                Select one or more column headings from the column manager above to view or print results.
+            </p>
+            <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3 h-8 text-xs"
+                onClick={handleResetResultColumns}
+            >
+                Show All Columns
+            </Button>
+        </div>
+    );
+
+    const renderResultLeadingHeaderCells = ({
+        showRank,
+        showAdmNo,
+        showStudent,
+        resultFrozenLayout,
+        rowSpan,
+    }) => {
+        const rankHeaderProps = getFrozenCellProps(resultFrozenLayout.rank, { isHeader: true });
+        const admHeaderProps = getFrozenCellProps(resultFrozenLayout.studentId, { isHeader: true });
+        const studentHeaderProps = getFrozenCellProps(resultFrozenLayout.studentName, { isHeader: true });
+        return (
+            <>
+                {showRank && (
+                    <th
+                        className={`p-3 px-1.5 text-center border-r border-b font-bold whitespace-nowrap ${rankHeaderProps.className}`}
+                        style={rankHeaderProps.style}
+                        rowSpan={rowSpan}
+                    >
+                        Rank
+                    </th>
+                )}
+                {showAdmNo && (
+                    <th
+                        className={`p-3 px-2 text-left border-r border-b font-bold whitespace-nowrap ${admHeaderProps.className}`}
+                        style={admHeaderProps.style}
+                        rowSpan={rowSpan}
+                    >
+                        Adm. No
+                    </th>
+                )}
+                {showStudent && (
+                    <th
+                        className={`p-3 text-left border-r border-b font-bold min-w-[110px] sm:min-w-[150px] ${studentHeaderProps.className}`}
+                        style={studentHeaderProps.style}
+                        rowSpan={rowSpan}
+                    >
+                        Student
+                    </th>
+                )}
+            </>
+        );
+    };
+
+    const renderResultLeadingBodyCells = ({
+        showRank,
+        showAdmNo,
+        showStudent,
+        resultFrozenLayout,
+        rank,
+        rankDisplay,
+        studentId,
+        studentName,
+    }) => {
+        const bodyBg = getResultFrozenBodyBg(rank);
+        const rankBodyProps = getFrozenCellProps(resultFrozenLayout.rank, { bodyBg });
+        const admBodyProps = getFrozenCellProps(resultFrozenLayout.studentId, { bodyBg });
+        const studentBodyProps = getFrozenCellProps(resultFrozenLayout.studentName, { bodyBg });
+        return (
+            <>
+                {showRank && (
+                    <td
+                        className={`p-2 px-1.5 text-center font-bold text-lg border-r border-b ${rankBodyProps.className}`}
+                        style={rankBodyProps.style}
+                    >
+                        {rankDisplay}
+                    </td>
+                )}
+                {showAdmNo && (
+                    <td
+                        className={`p-2 font-medium border-r border-b ${admBodyProps.className}`}
+                        style={admBodyProps.style}
+                    >
+                        <div
+                            className="truncate max-w-[68px] print:max-w-none print:whitespace-normal print:overflow-visible"
+                            title={String(studentId || "")}
+                        >
+                            {studentId}
+                        </div>
+                    </td>
+                )}
+                {showStudent && (
+                    <td
+                        className={`p-2 font-medium border-r border-b min-w-[110px] sm:min-w-[150px] ${studentBodyProps.className}`}
+                        style={studentBodyProps.style}
+                    >
+                        {studentName}
+                    </td>
+                )}
+            </>
+        );
     };
 
     const getIndividualSubjectResult = (subj, marksMap) => {
@@ -2185,7 +2411,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                             <span className="font-semibold text-sm">Results</span>
                         </div>
                         {resultExam && (
-                            <div className="flex gap-2">
+                            <div className="flex items-center gap-2">
                                 {resultType === "individual" && (
                                     <DropdownMenu>
                                         <DropdownMenuTrigger asChild>
@@ -2230,6 +2456,13 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         </DropdownMenuContent>
                                     </DropdownMenu>
                                 )}
+                                <ResultColumnManager
+                                    columns={resultColumnDefinitions}
+                                    hiddenColumns={currentResultHiddenCols}
+                                    onToggleColumn={handleToggleResultColumn}
+                                    onToggleAll={handleToggleAllResultColumns}
+                                    onReset={handleResetResultColumns}
+                                />
                                 {activeRole === "College Admin" && (
                                     <Button
                                         size="sm"
@@ -2238,7 +2471,8 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                         onClick={handleExportToExcel}
                                         disabled={
                                             (resultType === "subject-wise" && !subjectWiseResult.subject) ||
-                                            (resultType === "individual" && !selectedStudentForIndividual)
+                                            (resultType === "individual" && !selectedStudentForIndividual) ||
+                                            hasNoVisibleResultColumns
                                         }
                                     >
                                         <FileSpreadsheet className="w-3.5 h-3.5 sm:mr-1.5" />
@@ -2252,7 +2486,8 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                     onClick={handlePrint}
                                     disabled={
                                         (resultType === "subject-wise" && !subjectWiseResult.subject) ||
-                                        (resultType === "individual" && !selectedStudentForIndividual)
+                                        (resultType === "individual" && !selectedStudentForIndividual) ||
+                                        hasNoVisibleResultColumns
                                     }
                                 >
                                     <Printer className="w-3.5 h-3.5 sm:mr-1.5" />
@@ -2305,18 +2540,46 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                         )}
                     </div>
                     {resultExam ? (
-                        resultType === "class-wise" ? (
+                        resultType === "class-wise" ? (() => {
+                            const showRank = isResultColumnVisible(currentResultHiddenCols, "rank");
+                            const showAdmNo = isResultColumnVisible(currentResultHiddenCols, "studentId");
+                            const showStudent = isResultColumnVisible(currentResultHiddenCols, "studentName");
+                            const showTotal = isResultColumnVisible(currentResultHiddenCols, "total");
+                            const showPct = isResultColumnVisible(currentResultHiddenCols, "percentage");
+                            const showRemark = isResultColumnVisible(currentResultHiddenCols, "remark");
+                            const visibleClassWiseSubjects = (resultExam.subjects || [])
+                                .map((subj, idx) => ({ subj, idx }))
+                                .filter(({ idx }) =>
+                                    isResultColumnVisible(currentResultHiddenCols, `subject:${idx}`)
+                                );
+                            const hasVisibleSubColsResult = visibleClassWiseSubjects.some(
+                                ({ subj }) => (subj.subColumns || []).length > 0
+                            );
+                            const resultFrozenLayout = computeFrozenColumnsLayout([
+                                { ...RESULT_FROZEN_COLUMN_SPECS[0], visible: showRank },
+                                { ...RESULT_FROZEN_COLUMN_SPECS[1], visible: showAdmNo },
+                                { ...RESULT_FROZEN_COLUMN_SPECS[2], visible: showStudent },
+                            ]);
+
+                            return (
                             <div ref={printRef} className="p-0 sm:p-4 bg-white dark:bg-transparent print:p-0">
                                 {renderResultPrintHeader()}
 
+                                {hasNoVisibleResultColumns ? (
+                                    renderNoVisibleResultColumns()
+                                ) : (
                                 <div className="overflow-auto max-h-[68dvh] md:max-h-[max(320px,calc(100dvh-19rem))] sm:rounded sm:border print:border-none print:overflow-visible print:max-h-none">
                                     <table className="w-full text-sm border-separate border-spacing-0 [&_thead>tr:first-child>th:last-child]:border-r-0 [&_tbody>tr>td:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0 print:border-collapse">
-                                        <thead className="sticky top-0 z-10 bg-muted print:static print:bg-gray-100">
+                                        <thead className="sticky top-0 z-20 bg-muted print:static print:bg-gray-100">
                                             <tr>
-                                                <th className="p-3 text-center border-r border-b bg-muted font-bold" rowSpan={hasAnySubColsResult ? 2 : 1}>Rank</th>
-                                                <th className="p-3 text-left border-r border-b bg-muted font-bold w-20" rowSpan={hasAnySubColsResult ? 2 : 1}>Adm. No</th>
-                                                <th className="p-3 text-left border-r border-b bg-muted font-bold" rowSpan={hasAnySubColsResult ? 2 : 1}>Student</th>
-                                                {(resultExam.subjects || []).map((s, i) => {
+                                                {renderResultLeadingHeaderCells({
+                                                    showRank,
+                                                    showAdmNo,
+                                                    showStudent,
+                                                    resultFrozenLayout,
+                                                    rowSpan: hasVisibleSubColsResult ? 2 : 1,
+                                                })}
+                                                {visibleClassWiseSubjects.map(({ subj: s, idx: i }) => {
                                                     const scs = s.subColumns || [];
                                                     if (scs.length > 0) {
                                                         return (
@@ -2326,19 +2589,25 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                         );
                                                     }
                                                     return (
-                                                        <th key={i} rowSpan={hasAnySubColsResult ? 2 : 1} className="p-3 text-center border-r border-b bg-muted font-bold">
+                                                        <th key={i} rowSpan={hasVisibleSubColsResult ? 2 : 1} className="p-3 text-center border-r border-b bg-muted font-bold">
                                                             {typeof s === "string" ? s : (s.name || `Col ${i + 1}`)}
                                                             {s.maxMark && <div className="text-[10px] font-normal opacity-70">Max: {s.maxMark}</div>}
                                                         </th>
                                                     );
                                                 })}
-                                                <th className="p-3 text-center border-r border-b font-bold bg-blue-50 dark:bg-blue-950 text-blue-900 dark:text-blue-200 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>Total</th>
-                                                <th className="p-3 text-center border-r border-b font-bold bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-200 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>%</th>
-                                                <th className="p-3 text-center border-r border-b font-bold bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 print:text-black" rowSpan={hasAnySubColsResult ? 2 : 1}>Remark</th>
+                                                {showTotal && (
+                                                    <th className="p-3 text-center border-r border-b font-bold bg-blue-50 dark:bg-blue-950 text-blue-900 dark:text-blue-200 print:text-black" rowSpan={hasVisibleSubColsResult ? 2 : 1}>Total</th>
+                                                )}
+                                                {showPct && (
+                                                    <th className="p-3 text-center border-r border-b font-bold bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-200 print:text-black" rowSpan={hasVisibleSubColsResult ? 2 : 1}>%</th>
+                                                )}
+                                                {showRemark && (
+                                                    <th className="p-3 text-center border-r border-b font-bold bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 print:text-black" rowSpan={hasVisibleSubColsResult ? 2 : 1}>Remark</th>
+                                                )}
                                             </tr>
-                                            {hasAnySubColsResult && (
+                                            {hasVisibleSubColsResult && (
                                                 <tr>
-                                                    {(resultExam.subjects || []).map((s, i) => {
+                                                    {visibleClassWiseSubjects.map(({ subj: s, idx: i }) => {
                                                         const scs = s.subColumns || [];
                                                         if (scs.length > 0) {
                                                             return (
@@ -2362,7 +2631,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                             {resultViewStats.map(stat => (
                                                 <tr
                                                     key={stat.studentId}
-                                                    className={`${stat.rank === 1
+                                                    className={`group ${stat.rank === 1
                                                         ? "bg-yellow-50 dark:bg-yellow-950/30"
                                                         : stat.rank === 2
                                                             ? "bg-slate-50 dark:bg-slate-800/30"
@@ -2371,12 +2640,24 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                 : "hover:bg-muted/30"
                                                         }`}
                                                 >
-                                                    <td className="p-2 text-center font-bold text-lg border-r border-b">
-                                                        {stat.rank === 1 ? "🥇" : stat.rank === 2 ? "🥈" : stat.rank === 3 ? "🥉" : stat.rank}
-                                                    </td>
-                                                    <td className="p-2 font-medium border-r border-b">{stat.studentId}</td>
-                                                    <td className="p-2 font-medium border-r border-b">{stat.studentName}</td>
-                                                    {(resultExam.subjects || []).map((subj, i) => {
+                                                    {renderResultLeadingBodyCells({
+                                                        showRank,
+                                                        showAdmNo,
+                                                        showStudent,
+                                                        resultFrozenLayout,
+                                                        rank: stat.rank,
+                                                        rankDisplay:
+                                                            stat.rank === 1
+                                                                ? "🥇"
+                                                                : stat.rank === 2
+                                                                    ? "🥈"
+                                                                    : stat.rank === 3
+                                                                        ? "🥉"
+                                                                        : stat.rank,
+                                                        studentId: stat.studentId,
+                                                        studentName: stat.studentName,
+                                                    })}
+                                                    {visibleClassWiseSubjects.map(({ subj, idx: i }) => {
                                                         const subjName = typeof subj === "string" ? subj : subj.name;
                                                         const scs = subj.subColumns || [];
                                                         const markVal = stat.marksMap[subjName];
@@ -2406,45 +2687,67 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                             </td>
                                                         );
                                                     })}
-                                                    <td className="p-2 text-center font-bold border-r border-b text-blue-700 dark:text-blue-300 print:text-black">{stat.total}</td>
-                                                    <td className="p-2 text-center font-bold border-r border-b text-green-700 dark:text-green-300 print:text-black">{stat.percentage}%</td>
-                                                    <td className={`p-2 text-center font-bold border-r border-b ${stat.remark === "Pass" || stat.remark === "Passed" ? "text-green-600 print:text-green-700" : stat.remark === "Fail" || stat.remark === "Failed" ? "text-red-600 print:text-red-700" : stat.remark === "-" || !stat.remark ? "text-muted-foreground" : "text-blue-600 print:text-blue-700"}`}>
-                                                        {stat.remark === "Pass" ? "Passed" : stat.remark === "Fail" ? "Failed" : (stat.remark ?? "-")}
-                                                    </td>
+                                                    {showTotal && (
+                                                        <td className="p-2 text-center font-bold border-r border-b text-blue-700 dark:text-blue-300 print:text-black">{stat.total}</td>
+                                                    )}
+                                                    {showPct && (
+                                                        <td className="p-2 text-center font-bold border-r border-b text-green-700 dark:text-green-300 print:text-black">{stat.percentage}%</td>
+                                                    )}
+                                                    {showRemark && (
+                                                        <td className={`p-2 text-center font-bold border-r border-b ${stat.remark === "Pass" || stat.remark === "Passed" ? "text-green-600 print:text-green-700" : stat.remark === "Fail" || stat.remark === "Failed" ? "text-red-600 print:text-red-700" : stat.remark === "-" || !stat.remark ? "text-muted-foreground" : "text-blue-600 print:text-blue-700"}`}>
+                                                            {stat.remark === "Pass" ? "Passed" : stat.remark === "Fail" ? "Failed" : (stat.remark ?? "-")}
+                                                        </td>
+                                                    )}
                                                 </tr>
                                             ))}
                                         </tbody>
                                     </table>
                                 </div>
+                                )}
 
-                                <style jsx global>{`
-                                    @media print {
-                                        @page { size: auto; margin: 10mm; }
-                                        html, body { width: 100% !important; max-width: 100% !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; background: white !important; overflow: visible !important; }
-                                        * { overflow: visible !important; -webkit-overflow-scrolling: auto !important; }
-                                        table { width: 100% !important; border-collapse: collapse !important; border-spacing: 0 !important; font-size: 9pt !important; }
-                                        th, td { border: 0.5pt solid black !important; padding: 3px 6px !important; line-height: 1.2 !important; background-color: transparent !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; white-space: normal !important; word-break: break-word !important; }
-                                        tr { break-inside: avoid; }
-                                    }
-                                `}</style>
+                                <style jsx global>{RESULT_TABLE_PRINT_CSS}</style>
                             </div>
-                        ) : resultType === "subject-wise" ? (
+                            );
+                        })() : resultType === "subject-wise" ? (
                             subjectWiseResult.subject ? (() => {
                                 const subj = subjectWiseResult.subject;
                                 const scs = subj.subColumns || [];
                                 const hasSubCols = scs.length > 0;
+                                const showRank = isResultColumnVisible(currentResultHiddenCols, "rank");
+                                const showAdmNo = isResultColumnVisible(currentResultHiddenCols, "studentId");
+                                const showStudent = isResultColumnVisible(currentResultHiddenCols, "studentName");
+                                const showSubjectCol = isResultColumnVisible(
+                                    currentResultHiddenCols,
+                                    `subject:${selectedSubjectForResult}`
+                                );
+                                const showPct = isResultColumnVisible(currentResultHiddenCols, "percentage");
+                                const showRemark = isResultColumnVisible(currentResultHiddenCols, "remark");
+                                const hasVisibleSubColsSubjectWise = hasSubCols && showSubjectCol;
+                                const resultFrozenLayout = computeFrozenColumnsLayout([
+                                    { ...RESULT_FROZEN_COLUMN_SPECS[0], visible: showRank },
+                                    { ...RESULT_FROZEN_COLUMN_SPECS[1], visible: showAdmNo },
+                                    { ...RESULT_FROZEN_COLUMN_SPECS[2], visible: showStudent },
+                                ]);
+
                                 return (
                                     <div ref={printRef} className="p-0 sm:p-4 bg-white dark:bg-transparent print:p-0">
                                         {renderResultPrintHeader(subj.name)}
 
+                                        {hasNoVisibleResultColumns ? (
+                                            renderNoVisibleResultColumns()
+                                        ) : (
                                         <div className="overflow-auto max-h-[68dvh] md:max-h-[max(320px,calc(100dvh-19rem))] sm:rounded sm:border print:border-none print:overflow-visible print:max-h-none">
                                             <table className="w-full text-sm border-separate border-spacing-0 [&_thead>tr:first-child>th:last-child]:border-r-0 [&_tbody>tr>td:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0 print:border-collapse">
-                                                <thead className="sticky top-0 z-10 bg-muted print:static print:bg-gray-100">
+                                                <thead className="sticky top-0 z-20 bg-muted print:static print:bg-gray-100">
                                                     <tr>
-                                                        <th className="p-3 text-center border-r border-b bg-muted font-bold" rowSpan={hasSubCols ? 2 : 1}>Rank</th>
-                                                        <th className="p-3 text-left border-r border-b bg-muted font-bold w-20" rowSpan={hasSubCols ? 2 : 1}>Adm. No</th>
-                                                        <th className="p-3 text-left border-r border-b bg-muted font-bold" rowSpan={hasSubCols ? 2 : 1}>Student</th>
-                                                        {hasSubCols ? (
+                                                        {renderResultLeadingHeaderCells({
+                                                            showRank,
+                                                            showAdmNo,
+                                                            showStudent,
+                                                            resultFrozenLayout,
+                                                            rowSpan: hasVisibleSubColsSubjectWise ? 2 : 1,
+                                                        })}
+                                                        {showSubjectCol && (hasSubCols ? (
                                                             <th colSpan={scs.length + 1} className="p-2 text-center border-r border-b font-bold bg-muted">
                                                                 {subj.name}
                                                             </th>
@@ -2453,11 +2756,15 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                 {subj.name}
                                                                 {subj.maxMark && <div className="text-[10px] font-normal opacity-70">Max: {subj.maxMark}</div>}
                                                             </th>
+                                                        ))}
+                                                        {showPct && (
+                                                            <th className="p-3 text-center border-r border-b font-bold bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-200 print:text-black" rowSpan={hasVisibleSubColsSubjectWise ? 2 : 1}>%</th>
                                                         )}
-                                                        <th className="p-3 text-center border-r border-b font-bold bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-200 print:text-black" rowSpan={hasSubCols ? 2 : 1}>%</th>
-                                                        <th className="p-3 text-center border-r border-b font-bold bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 print:text-black" rowSpan={hasSubCols ? 2 : 1}>Remark</th>
+                                                        {showRemark && (
+                                                            <th className="p-3 text-center border-r border-b font-bold bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 print:text-black" rowSpan={hasVisibleSubColsSubjectWise ? 2 : 1}>Remark</th>
+                                                        )}
                                                     </tr>
-                                                    {hasSubCols && (
+                                                    {hasVisibleSubColsSubjectWise && (
                                                         <tr>
                                                             {scs.map((sc, j) => (
                                                                 <th key={j} className="p-2 text-center border-r border-b bg-muted font-bold text-xs">
@@ -2473,7 +2780,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                     {subjectWiseResult.rows.map(row => (
                                                         <tr
                                                             key={row.studentId}
-                                                            className={`${row.rank === 1
+                                                            className={`group ${row.rank === 1
                                                                 ? "bg-yellow-50 dark:bg-yellow-950/30"
                                                                 : row.rank === 2
                                                                     ? "bg-slate-50 dark:bg-slate-800/30"
@@ -2482,12 +2789,24 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                         : "hover:bg-muted/30"
                                                                 }`}
                                                         >
-                                                            <td className="p-2 text-center font-bold text-lg border-r border-b">
-                                                                {row.rank === 1 ? "🥇" : row.rank === 2 ? "🥈" : row.rank === 3 ? "🥉" : (row.rank ?? "-")}
-                                                            </td>
-                                                            <td className="p-2 font-medium border-r border-b">{row.studentId}</td>
-                                                            <td className="p-2 font-medium border-r border-b">{row.studentName}</td>
-                                                            {hasSubCols ? (
+                                                            {renderResultLeadingBodyCells({
+                                                                showRank,
+                                                                showAdmNo,
+                                                                showStudent,
+                                                                resultFrozenLayout,
+                                                                rank: row.rank,
+                                                                rankDisplay:
+                                                                    row.rank === 1
+                                                                        ? "🥇"
+                                                                        : row.rank === 2
+                                                                            ? "🥈"
+                                                                            : row.rank === 3
+                                                                                ? "🥉"
+                                                                                : row.rank ?? "-",
+                                                                studentId: row.studentId,
+                                                                studentName: row.studentName,
+                                                            })}
+                                                            {showSubjectCol && (hasSubCols ? (
                                                                 <>
                                                                     {row.subColumnValues.map((scVal, j) => (
                                                                         <td key={j} className={`p-2 text-center border-r border-b ${scVal.isFailed ? "text-red-600 font-bold" : ""}`}>
@@ -2502,29 +2821,25 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                 <td className={`p-2 text-center border-r border-b ${row.isFailed ? "text-red-600 font-bold" : ""}`}>
                                                                     {row.displayMark}
                                                                 </td>
+                                                            ))}
+                                                            {showPct && (
+                                                                <td className="p-2 text-center font-bold border-r border-b text-green-700 dark:text-green-300 print:text-black">
+                                                                    {row.percentage !== null ? `${row.percentage}%` : "-"}
+                                                                </td>
                                                             )}
-                                                            <td className="p-2 text-center font-bold border-r border-b text-green-700 dark:text-green-300 print:text-black">
-                                                                {row.percentage !== null ? `${row.percentage}%` : "-"}
-                                                            </td>
-                                                            <td className={`p-2 text-center font-bold border-r border-b ${row.remark === "Passed" ? "text-green-600 print:text-green-700" : row.remark === "Failed" ? "text-red-600 print:text-red-700" : "text-muted-foreground"}`}>
-                                                                {row.remark}
-                                                            </td>
+                                                            {showRemark && (
+                                                                <td className={`p-2 text-center font-bold border-r border-b ${row.remark === "Passed" ? "text-green-600 print:text-green-700" : row.remark === "Failed" ? "text-red-600 print:text-red-700" : "text-muted-foreground"}`}>
+                                                                    {row.remark}
+                                                                </td>
+                                                            )}
                                                         </tr>
                                                     ))}
                                                 </tbody>
                                             </table>
                                         </div>
+                                        )}
 
-                                        <style jsx global>{`
-                                            @media print {
-                                                @page { size: auto; margin: 10mm; }
-                                                html, body { width: 100% !important; max-width: 100% !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; background: white !important; overflow: visible !important; }
-                                                * { overflow: visible !important; -webkit-overflow-scrolling: auto !important; }
-                                                table { width: 100% !important; border-collapse: collapse !important; border-spacing: 0 !important; font-size: 9pt !important; }
-                                                th, td { border: 0.5pt solid black !important; padding: 3px 6px !important; line-height: 1.2 !important; background-color: transparent !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; white-space: normal !important; word-break: break-word !important; }
-                                                tr { break-inside: avoid; }
-                                            }
-                                        `}</style>
+                                        <style jsx global>{RESULT_TABLE_PRINT_CSS}</style>
                                     </div>
                                 );
                             })() : (
@@ -3011,15 +3326,42 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                 </div>
             )}
             {examReady && !showResult && activeStudents.length > 0 && (
-                activeRole !== "Teacher" || selectedSubjectIndex !== null ? (
+                activeRole !== "Teacher" || selectedSubjectIndex !== null ? (() => {
+                    const markEntryFrozenLayout = computeFrozenColumnsLayout(MARK_ENTRY_FROZEN_COLUMNS);
+                    const slHeaderProps = getFrozenCellProps(markEntryFrozenLayout.slNo, { isHeader: true });
+                    const admHeaderProps = getFrozenCellProps(markEntryFrozenLayout.admNo, { isHeader: true });
+                    const nameHeaderProps = getFrozenCellProps(markEntryFrozenLayout.name, { isHeader: true });
+                    const slBodyProps = getFrozenCellProps(markEntryFrozenLayout.slNo);
+                    const admBodyProps = getFrozenCellProps(markEntryFrozenLayout.admNo);
+                    const nameBodyProps = getFrozenCellProps(markEntryFrozenLayout.name);
+
+                    return (
                     <div className="space-y-3">
                         <div className="overflow-auto max-h-[68dvh] md:max-h-[max(320px,calc(100dvh-19rem))] rounded border print:overflow-visible print:max-h-none" ref={printRef}>
                             <table className="w-full text-sm border-separate border-spacing-0 [&_thead>tr:first-child>th:last-child]:border-r-0 [&_tbody>tr>td:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0 print:border-collapse">
-                                <thead className="sticky top-0 z-10 bg-muted print:static">
+                                <thead className="sticky top-0 z-20 bg-muted print:static">
                                     <tr>
-                                        <th className="p-3 text-center border-r border-b bg-muted w-12" rowSpan={hasAnySubCols ? 2 : 1}>Sl No</th>
-                                        <th className="p-1 text-left border-r border-b bg-muted w-[50px]" rowSpan={hasAnySubCols ? 2 : 1}>Adm. No</th>
-                                        <th className="p-1 text-left border-r border-b bg-muted min-w-[80px]" rowSpan={hasAnySubCols ? 2 : 1}>Name</th>
+                                        <th
+                                            className={`p-2 px-1.5 text-center border-r border-b whitespace-nowrap ${slHeaderProps.className}`}
+                                            style={slHeaderProps.style}
+                                            rowSpan={hasAnySubCols ? 2 : 1}
+                                        >
+                                            Sl No
+                                        </th>
+                                        <th
+                                            className={`p-2 text-left border-r border-b whitespace-nowrap ${admHeaderProps.className}`}
+                                            style={admHeaderProps.style}
+                                            rowSpan={hasAnySubCols ? 2 : 1}
+                                        >
+                                            Adm. No
+                                        </th>
+                                        <th
+                                            className={`p-2 text-left border-r border-b min-w-[110px] sm:min-w-[150px] ${nameHeaderProps.className}`}
+                                            style={nameHeaderProps.style}
+                                            rowSpan={hasAnySubCols ? 2 : 1}
+                                        >
+                                            Name
+                                        </th>
                                         {subjects.map((subj, i) => {
                                             if (activeRole === "Teacher" && selectedSubjectIndex !== null && selectedSubjectIndex !== i) return null;
                                             const scs = subj.subColumns || [];
@@ -3103,10 +3445,30 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                     {activeStudents.map((st, idx) => {
                                         const stat = stats.find(s => s.studentId === st._id);
                                         return (
-                                            <tr key={st._id} className="hover:bg-muted/30">
-                                                <td className="p-2 text-center text-muted-foreground border-r border-b">{idx + 1}</td>
-                                                <td className="p-1 text-muted-foreground truncate max-w-[50px] border-r border-b">{st._id}</td>
-                                                <td className="p-1 font-medium border-r border-b">{st.name}</td>
+                                            <tr key={st._id} className="group hover:bg-muted/30">
+                                                <td
+                                                    className={`p-2 px-1.5 text-center text-muted-foreground border-r border-b ${slBodyProps.className}`}
+                                                    style={slBodyProps.style}
+                                                >
+                                                    {idx + 1}
+                                                </td>
+                                                <td
+                                                    className={`p-2 text-muted-foreground border-r border-b ${admBodyProps.className}`}
+                                                    style={admBodyProps.style}
+                                                >
+                                                    <div
+                                                        className="truncate max-w-[68px] print:max-w-none print:whitespace-normal print:overflow-visible"
+                                                        title={String(st._id || "")}
+                                                    >
+                                                        {st._id}
+                                                    </div>
+                                                </td>
+                                                <td
+                                                    className={`p-2 font-medium border-r border-b min-w-[110px] sm:min-w-[150px] ${nameBodyProps.className}`}
+                                                    style={nameBodyProps.style}
+                                                >
+                                                    {st.name}
+                                                </td>
                                                 {subjects.map((subj, i) => {
                                                     if (activeRole === "Teacher" && selectedSubjectIndex !== null && selectedSubjectIndex !== i) return null;
                                                     const scs = subj.subColumns || [];
@@ -3123,7 +3485,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                             <Input
                                                                                 id={`mark-${idx}-${i}-${j}`}
                                                                                 type="number" min={0} max={sc.maxMark || 100}
-                                                                                className={`w-14 mx-auto text-center h-7 text-xs scroll-mt-24 ${isFailed ? "text-red-600 font-bold" : ""}`}
+                                                                                className={`w-14 mx-auto text-center h-7 text-xs scroll-mt-24 scroll-ml-36 sm:scroll-ml-72 ${isFailed ? "text-red-600 font-bold" : ""}`}
                                                                                 value={val ?? ""}
                                                                                 disabled={activeRole === "Teacher" && selectedExam?.isLocked}
                                                                                 onChange={e => handleMarkChange(st._id, i, e.target.value, j)}
@@ -3158,7 +3520,7 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                                                                 <Input
                                                                     id={`mark-${idx}-${i}`}
                                                                     type="number" min={0} max={subj.maxMark || 100}
-                                                                    className={`w-14 mx-auto text-center h-7 text-xs scroll-mt-24 ${isFailed ? "text-red-600 font-bold" : ""}`}
+                                                                    className={`w-14 mx-auto text-center h-7 text-xs scroll-mt-24 scroll-ml-36 sm:scroll-ml-72 ${isFailed ? "text-red-600 font-bold" : ""}`}
                                                                     value={val ?? ""}
                                                                     disabled={activeRole === "Teacher" && selectedExam?.isLocked}
                                                                     onChange={e => handleMarkChange(st._id, i, e.target.value)}
@@ -3204,7 +3566,8 @@ export default function MarksManager({ apiKey, activeRole: serverRole }) {
                             </Button>
                         </div>
                     </div>
-                ) : (
+                    );
+                })() : (
                     activeRole === "Teacher" && !showResult && examReady && (
                         <div className="p-10 text-center border rounded border-dashed bg-muted/20 text-muted-foreground mt-4">
                             <p className="font-medium">Please select a subject to start entering marks.</p>
